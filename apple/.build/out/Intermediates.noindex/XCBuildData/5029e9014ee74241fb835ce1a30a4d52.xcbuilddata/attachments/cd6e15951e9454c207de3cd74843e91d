@@ -1,4 +1,0 @@
-module QuorumKit {
-header "QuorumKit-Swift.h"
-export *
-}

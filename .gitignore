@@ -1,3 +1,10 @@
 node_modules/
 .DS_Store
 *.tsbuildinfo
+.build/
+apple/.build/
+apple/*.xcodeproj/
+*.db
+*.db-wal
+*.db-shm
+.quorum/
