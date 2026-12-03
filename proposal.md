@@ -183,50 +183,52 @@ flowchart TD
 
 ## 6. 技术栈与项目目录规划 (Tech Stack & Repository Layout)
 
-### 6.1 推荐技术栈
-- **Apple 三端原生客户端（macOS / iOS / watchOS）**：**Swift 6 + SwiftUI**（macOS 结合 AppKit 控制无边框 NSPanel / Notch 吸附与多屏几何动画），共享 `QuorumKit` Swift Package（领域模型、网络客户端、实时状态存储、设计令牌）。
-- **本地/远端核心引擎（`quorumd`）**：**Rust（Tokio + Axum + SQLite/SQLx + Git2/Git CLI + Portable-PTY）**
-  - 高并发低内存常驻后台，天然适合管理多 Agent 进程、Worktree、终端流、账号网关与加密通信；与 `agent-hud-open` 的高性能路线一致。
-- **MCP 插件与桥接层（`mcp-bridge`）**：**TypeScript (Node.js ≥ 22)**
-  - 直接复用官方 `@modelcontextprotocol/sdk`，实现 Quorum MCP Server 与 `smilingsand/transceiver` 兼容的双向桥接插件，低成本对接 Codex / Claude Code / Gemini / ChatGPT Tunnel。
+### 6.1 推荐技术栈（已结合目标机实测工具链定稿）
+- **Apple 三端原生客户端（macOS / iOS / watchOS）**：**Swift 6 + SwiftUI**（macOS 结合 AppKit 控制无边框 `NSPanel` / Notch 吸附与多屏几何动画），共享 `QuorumKit` Swift Package（协议客户端、状态模型、设计令牌、Keychain 封装）。
+- **本地/远端核心引擎（`quorumd`）与 MCP 桥接层（`quorum-mcp`）**：**统一 TypeScript（Node.js ≥ 24 ESM，原生 Type Stripping + 内置 `node:sqlite` + `ws` + `yaml` + `zod` + `@modelcontextprotocol/sdk`）**
+  - 单一 npm workspaces monorepo（`core/` + `mcp/`），零编译打包步骤，直接运行且内置 `node:test` 测试框架；`quorumd` 作为唯一状态所有者统一管理 SQLite、工作区写锁、Git Worktree/检查点、Codex `app-server` / CLI / HTTP 适配器、多账号与中转站网关及 3 层额度引擎；`quorum-mcp` 作为无状态 MCP 协议与 `transceiver` 兼容桥接适配层。
 
 ### 6.2 文件组织原则与目录结构
-遵循**“命名直观贴合功能、按模块高内聚、避免过度碎片化”**原则：
+遵循**“命名直观贴合功能、按模块高内聚、避免过度碎片化”**原则（详细模块职责见 [`docs/architecture.md`](file:///Users/xiaohu/orca/projects/quorum-studio/docs/architecture.md)）：
 
 ```text
 quorum-studio/
 ├── README.md                       # 精美英文首页（由 Antigravity / Gemini 4 Neon High 编写）
 ├── README.zh-CN.md                 # 精美中文首页（由 Antigravity / Gemini 4 Neon High 编写）
 ├── proposal.md                     # 本项目立项提案与技术方案
+├── package.json                    # 根 npm workspaces 配置 (core, mcp)
+├── tsconfig.json                   # 统一严格 TypeScript 类型检查配置
 ├── docs/
 │   ├── design.md                   # 三端 UI/UX 与动效设计规范（融合高星 Skills）
-│   ├── architecture.md             # 协议契约、DAG 状态机与安全模型详设
-│   └── workflow-templates.md       # 默认六 Agent 与科研工作流模板说明
-├── core/                           # 后端核心引擎 quorumd (Rust Workspace)
-│   ├── Cargo.toml
-│   └── crates/
-│       ├── quorum-daemon/          # 守护进程入口、HTTP/WS API、跨端同步与推送
-│       ├── quorum-orchestrator/    # DAG 编排器、节点依赖校验、双闭环控制、检查点
-│       ├── quorum-workspace/       # Shared Workspace 写锁、Git Worktree 管理、PTY 终端
-│       ├── quorum-gateway/         # 多账号/中转站网关、Keychain 桥接、额度追踪与切换
-│       └── quorum-agents/          # 统一 Agent 适配器 (Gemini/Claude/GPT/Codex/DeepSeek/Agy)
-├── mcp/                            # MCP Hub 与 Transceiver 兼容桥接插件 (TypeScript)
-│   ├── package.json
-│   └── src/
-│       ├── server.ts               # Quorum MCP Server 入口（受控工具暴露）
-│       ├── codex-controller.ts     # 直控 Codex app-server 的任务/Diff/审批控制器
-│       ├── transceiver-bridge.ts   # 可选 ChatGPT Web / Secure MCP Tunnel 双向桥接
-│       └── research-tools.ts       # 科研 MCP 工具（论文检索、PDF、GPU 实验）
-├── apple/                          # 原生 Apple 三端应用 (Xcode / Swift Package)
-│   ├── QuorumStudio.xcodeproj/
-│   ├── Packages/QuorumKit/         # 三端共享层：协议客户端、状态模型、Design Tokens
-│   ├── macOS/                      # macOS 主工作台、编排画布、终端/Diff、Notch/边缘 HUD
-│   ├── iOS/                        # iPhone 伴侣端、对话与审批、Live Activities Widget
-│   └── watchOS/                    # Apple Watch 监控、一键审批、Complications
-├── workflows/                      # 内置可编辑工作流模板 (JSON/YAML)
-│   ├── default-six-agent.yaml      # 默认六 Agent 研发闭环模板
-│   └── research-experiment.yaml    # 科研文献与实验复现模板
-└── scripts/                        # 构建、打包、签名与端到端测试脚本
+│   └── architecture.md             # 协议契约、DAG 状态机、MCP 与安全模型详设
+├── core/                           # 后端核心引擎 quorumd (Node 24 TypeScript)
+│   ├── src/
+│   │   ├── main.ts & config.ts     # 守护进程入口、配置与子命令 (serve / relay / doctor)
+│   │   ├── protocol/               # 统一 REST/WS/Artifact/MCP 线协议与 Zod 校验
+│   │   ├── api/                    # HTTP/HTTPS 路由与 WebSocket 事件广播中心
+│   │   ├── store/                  # SQLite 持久化、迁移与事务型 Outbox
+│   │   ├── orchestrator/           # DAG 校验、节点删除重连、双闭环与状态机调度
+│   │   ├── workspace/              # Shared Workspace 写锁、Git Worktree 池、检查点、终端
+│   │   ├── agents/                 # Codex app-server / CLI / HTTP LLM / Bridge 适配器
+│   │   ├── gateway/                # 多账号与中转站网关、macOS Keychain、3 层额度引擎
+│   │   ├── tools/                  # 受控工具路由与科研工具 (arXiv / 实验运行)
+│   │   └── sync/                   # 设备配对、TLS、Bonjour/Tailscale 发现、自托管 Relay
+│   └── test/                       # 单元测试与跨端共享 Golden Wire Fixtures
+├── mcp/                            # MCP Hub 与 Transceiver 兼容桥接插件 (Node 24 TypeScript)
+│   └── src/                        # main.ts / server.ts / tools.ts / bridge.ts / daemon-client.ts
+├── apple/                          # 原生 Apple 三端应用 (Swift 6 + SwiftUI)
+│   ├── Package.swift               # QuorumKit + QuorumUI + 可直接构建运行的 QuorumMac
+│   ├── project.yml                 # XcodeGen 清单 (macOS / iOS / watchOS / Widgets)
+│   ├── Sources/
+│   │   ├── QuorumKit/              # 三端共享层：Wire DTOs、REST/WS 客户端、发现/配对、状态库
+│   │   ├── QuorumUI/               # 三端共享设计令牌与基础组件
+│   │   └── QuorumMac/              # macOS 主工作台、编排画布、终端/Diff、Notch/边缘 HUD
+│   ├── iOS/                        # iPhone 伴侣端、对话与审批、Live Activities
+│   ├── watchOS/                    # Apple Watch 监控、一键审批、表盘复杂功能
+│   └── Tests/QuorumKitTests/       # 解码共享 Golden Wire Fixtures 的契约测试
+└── workflows/                      # 内置可编辑工作流模板 (YAML)
+    ├── default-six-agent.yaml      # 默认六 Agent 研发闭环模板
+    └── research-experiment.yaml    # 科研文献与实验复现模板
 ```
 
 ---

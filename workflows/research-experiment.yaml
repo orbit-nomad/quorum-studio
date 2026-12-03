@@ -1,0 +1,230 @@
+# Quorum Studio — built-in workflow template (schemaVersion 1, see docs/architecture.md §3.2)
+#
+# Literature retrieval (Gemini) → experiment design (Claude Code) → human compute-budget gate
+#   → [implement_loop]   Codex (maker, write) ⇄ DeepSeek Harness (checker, read): experiment code & GPU scripts
+#   → [experiment_loop]  Codex self-refine: launch runs via quorum_run_experiment (local or SSH GPU), fix & retry
+#   → DeepSeek metric evaluation → ChatGPT reproducible experiment report
+#
+# Every run is bound to a Git checkpoint, config hash and seed by the engine (ExperimentRun, §3.7).
+# Convention: `.quorum/verify.sh` runs fast smoke checks (imports, a 1-step dry run) before any GPU time is spent.
+
+schemaVersion: 1
+id: research-experiment
+name: Research · Literature to Reproducible Experiment
+description: >-
+  Literature retrieval and experiment design, experiment code and GPU script execution, metric evaluation and a
+  reproducible report bound to commit, config hash and seeds.
+mode: serial_shared
+
+policy:
+  pauseOnQuotaExhausted: true
+  pauseScope: global
+  autoResumeOnReset: false
+  failover: none
+  quotaPreemptPercent: 98
+  checkpointOn: [task_start, lock_transfer, node_succeeded, loop_iteration, quota_pause]
+  maxParallelReaders: 4
+  maxParallelTasks: 2
+  nodeTimeoutSec: 86400            # training runs can be long
+  maxTotalAgentRuns: 40
+  schemaRepairAttempts: 2
+  humanGateOnLoopExhausted: true
+  requireApprovalFor: [git_push, merge, write_outside_workspace]
+
+agents:
+  gemini:   { profile: gemini,   reasoningEffort: high }
+  claude:   { profile: claude,   reasoningEffort: medium }
+  codex:    { profile: codex,    reasoningEffort: high }
+  deepseek: { profile: deepseek, reasoningEffort: high }
+  chatgpt:  { profile: chatgpt,  reasoningEffort: high }
+
+nodes:
+  # ───────────────────────── 1. Literature retrieval ─────────────────────────
+  - id: literature_review
+    kind: agent
+    title: Gemini · Literature retrieval
+    agent: gemini
+    role: researcher
+    access: none
+    needs: []
+    inputs:
+      task: { from: $task, kinds: [task_input] }
+    tools: [quorum_search_papers]
+    output: literature_review
+    verify: []
+    prompt: |
+      Research question: {{task.title}}
+      {{task.prompt}}
+      Use quorum_search_papers (arXiv + Semantic Scholar) with several query formulations. Select the most relevant
+      and recent work, synthesize methods, standard datasets, metrics and strong baselines, identify gaps,
+      and emit BibTeX for every cited paper. Never invent papers: cite only search results.
+
+  # ───────────────────────── 2. Experiment design ─────────────────────────
+  - id: experiment_design
+    kind: agent
+    title: Claude Code · Experiment design
+    agent: claude
+    role: experiment_designer
+    access: read
+    needs: [literature_review]
+    inputs:
+      task:       { from: $task, kinds: [task_input] }
+      literature: { from: literature_review, kinds: [literature_review] }
+    tools: [quorum_inspect_diff]
+    output: experiment_spec
+    verify: []
+    prompt: |
+      Design a falsifiable, reproducible experiment for "{{task.title}}" in the workspace {{workspace.path}}.
+      Literature: {{inputs.literature}}
+      Specify: hypothesis, datasets, baselines, metrics (name, goal max|min, target where justified), the exact
+      run command, config path, package/environment lockfile path (envLockPath), seeds (≥ 3), runtime (local or ssh host alias + remoteDir + gpus) and budget
+      (maxRuns, maxWallClockMin). Prefer the smallest experiment that can confirm or refute the hypothesis.
+
+  # ───────────────────────── 3. Human compute-budget gate ─────────────────────────
+  - id: compute_budget_gate
+    kind: gate
+    title: Approve experiment plan & GPU budget
+    needs: [experiment_design]
+    inputs:
+      spec: { from: experiment_design, kinds: [experiment_spec] }
+    approval:
+      title: Approve GPU budget
+      summary: Review hypothesis, runtime host and run budget before any compute is spent.
+      risk: medium
+    output: gate_decision
+
+  # ───────────────────────── 4. Experiment code & scripts (implement ⇄ review) ─────────────────────────
+  - id: implement_loop
+    kind: loop
+    title: Codex ⇄ DeepSeek Harness · experiment code
+    loopType: maker_checker
+    needs: [compute_budget_gate]
+    inputs:
+      spec:       { from: experiment_design, kinds: [experiment_spec] }
+      literature: { from: literature_review, kinds: [literature_review] }
+    maxIterations: 3
+    onExhausted: pause
+    stagnationWindow: 2
+    maker:
+      agent: codex
+      access: write
+      tools: [quorum_inspect_diff, quorum_create_checkpoint, quorum_request_approval]
+      output: patch_checkpoint
+      verify:
+        - name: smoke
+          run: ./.quorum/verify.sh
+          required: true
+          timeoutSec: 1800
+      prompt: |
+        Implement the experiment exactly as specified (data loading, models/baselines, training & evaluation,
+        config file, seed handling, and a script that writes a flat JSON of final metrics to metrics.json).
+        Iteration {{loop.iteration}}/{{loop.maxIterations}}.
+        Spec: {{inputs.spec}}
+        Open review issues (empty on first iteration): {{loop.previousIssues}}
+        Pin dependencies at envLockPath and provide an executable .quorum/verify.sh for smoke checks.
+    checker:
+      agent: deepseek
+      access: read
+      tools: [quorum_inspect_diff]
+      output: review_verdict
+      verify: []
+      prompt: |
+        Review the experiment code against the spec (subject "patch"). Iteration {{loop.iteration}}/{{loop.maxIterations}}.
+        Spec: {{inputs.spec}}
+        Patch checkpoint: {{loop.makerArtifact}}
+        Your previous verdict (null on first iteration): {{loop.previousArtifact}}
+        Check for data leakage between splits, seed/determinism gaps, metric implementation errors, unfair
+        baselines, silent failures, and missing metrics.json output. Approve only with no critical/major issue open.
+    exit:
+      approveDecision: approve
+      blockingSeverities: [critical, major]
+      requireVerifyPass: true
+
+  # ───────────────────────── 5. GPU / script execution (self-refine within budget) ─────────────────────────
+  - id: experiment_loop
+    kind: loop
+    title: Codex · run experiments
+    loopType: self_refine
+    needs: [implement_loop]
+    inputs:
+      spec:  { from: experiment_design, kinds: [experiment_spec] }
+      patch: { from: implement_loop, kinds: [patch_checkpoint] }
+    maxIterations: 4
+    onExhausted: pause
+    stagnationWindow: 2
+    worker:
+      agent: codex
+      access: write
+      tools: [quorum_run_experiment, quorum_experiment_status, quorum_inspect_diff, quorum_create_checkpoint]
+      output: experiment_run
+      verify: []
+      prompt: |
+        Call quorum_run_experiment once per approved seed using the spec's command, config, environment lock
+        and runtime. Wait for each result with quorum_experiment_status. Iteration {{loop.iteration}}/{{loop.maxIterations}}.
+        Spec: {{inputs.spec}}
+        Previous run (null on first iteration): {{loop.previousArtifact}}
+        If the run failed or metrics miss their targets, diagnose from the logs, make a minimal, justified fix
+        (code bug, OOM batch size, path) — never change the evaluation protocol or tune on the test split — and
+        re-run the approved seeds at the new checkpoint, within budget. Report the last completed runId so the
+        engine can resolve the checkpoint/config batch.
+    exit:
+      requireVerifyPass: false
+
+  # ───────────────────────── 6. Metric evaluation ─────────────────────────
+  - id: metric_evaluation
+    kind: agent
+    title: DeepSeek Harness · Metric evaluation
+    agent: deepseek
+    role: evaluator
+    access: read
+    needs: [experiment_loop]
+    inputs:
+      spec: { from: experiment_design, kinds: [experiment_spec] }
+      runs: { from: experiment_loop, kinds: [experiment_run], select: all }
+    tools: [quorum_experiment_status, quorum_inspect_diff]
+    output: review_verdict
+    verify: []
+    onVerdict: { request_changes: pause, reject: fail }
+    prompt: |
+      Evaluate the experiment results (subject "experiment").
+      Spec: {{inputs.spec}}
+      All runs (oldest first): {{inputs.runs}}
+      Verify that the metrics in metrics.json match the logs, the seed variance is reported, baselines ran under
+      the same protocol, and the conclusions follow from the numbers. Map each metric target to criteriaResults.
+
+  # ───────────────────────── 7. Reproducible report ─────────────────────────
+  - id: reproducible_report
+    kind: agent
+    title: ChatGPT · Reproducible experiment report
+    agent: chatgpt
+    role: reporter
+    access: none
+    needs: [metric_evaluation]
+    inputs:
+      task:       { from: $task, kinds: [task_input] }
+      literature: { from: literature_review, kinds: [literature_review] }
+      spec:       { from: experiment_design, kinds: [experiment_spec] }
+      runs:       { from: experiment_loop, kinds: [experiment_run], select: all }
+      evaluation: { from: metric_evaluation, kinds: [review_verdict] }
+    tools: [quorum_experiment_status]
+    output: experiment_report
+    verify: []
+    prompt: |
+      Write the final reproducible experiment report for "{{task.title}}".
+      Literature: {{inputs.literature}}
+      Spec: {{inputs.spec}}
+      Runs: {{inputs.runs}}
+      Evaluation: {{inputs.evaluation}}
+      Include: summary, results table (metric, baseline, result, delta), conclusions, limitations, and a
+      reproducibility block with commitSha, configHash, seeds, exact command, environment lock and runtime.
+      Group results by checkpoint/config, derive seeds from that batch's runs, and use engine-recorded metadata.
+
+ui:
+  positions:
+    literature_review:   { x: 0,    y: 100 }
+    experiment_design:   { x: 260,  y: 100 }
+    compute_budget_gate: { x: 520,  y: 100 }
+    implement_loop:      { x: 780,  y: 100 }
+    experiment_loop:     { x: 1040, y: 100 }
+    metric_evaluation:   { x: 1300, y: 100 }
+    reproducible_report: { x: 1560, y: 100 }

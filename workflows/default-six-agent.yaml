@@ -1,0 +1,255 @@
+# Quorum Studio — built-in workflow template (schemaVersion 1, see docs/architecture.md §3.2)
+#
+# Gemini ∥ Claude Code planning → cross-debate → GPT Chat plan review
+#   → [code_review_loop]  Codex (maker, write) ⇄ DeepSeek Harness (checker, read)
+#   → [test_polish_loop]  Antigravity self-refine (test · functional · aesthetic · interaction)
+#   → ChatGPT final acceptance
+#
+# Every node can be deleted, re-bound, or re-ordered; deletions are validated and auto-rewired (§3.5).
+# Verify-step convention: put your project's checks in `.quorum/verify.sh` (unit/type/lint) and
+# `.quorum/e2e.sh` (end-to-end / UI). Missing scripts are reported as skipped and still count as passed;
+# override `verify` per node if you want them to be mandatory.
+
+schemaVersion: 1
+id: default-six-agent
+name: Default Six-Agent Delivery
+description: >-
+  Parallel Gemini + Claude Code planning with cross-debate, GPT Chat plan review, Codex ⇄ DeepSeek
+  implementation/review loop, Antigravity autonomous test & aesthetic polish loop, ChatGPT final acceptance.
+mode: serial_shared
+
+policy:
+  pauseOnQuotaExhausted: true      # hard guardrail: any exhausted agent pauses everything (proposal §7.2)
+  pauseScope: global
+  autoResumeOnReset: false
+  failover: none                   # never switch accounts/models in this template
+  quotaPreemptPercent: 98
+  checkpointOn: [task_start, lock_transfer, node_succeeded, loop_iteration, quota_pause]
+  maxParallelReaders: 4
+  maxParallelTasks: 4
+  nodeTimeoutSec: 3600
+  maxTotalAgentRuns: 40
+  schemaRepairAttempts: 2
+  humanGateOnLoopExhausted: true
+  requireApprovalFor: [git_push, merge, write_outside_workspace]
+
+agents:
+  gemini:   { profile: gemini,   reasoningEffort: high }
+  claude:   { profile: claude,   reasoningEffort: medium }
+  chatgpt:  { profile: chatgpt,  reasoningEffort: high }
+  codex:    { profile: codex,    reasoningEffort: high }
+  deepseek: { profile: deepseek, reasoningEffort: high }
+  agy:      { profile: agy,      reasoningEffort: high }
+
+nodes:
+  # ───────────────────────── 1. Independent parallel planning (read-only snapshot) ─────────────────────────
+  - id: plan_gemini
+    kind: agent
+    title: Gemini · Plan A
+    agent: gemini
+    role: planner
+    access: read
+    needs: []
+    inputs:
+      task: { from: $task, kinds: [task_input] }
+    tools: [quorum_inspect_diff, quorum_search_papers]
+    output: plan
+    verify: []
+    prompt: |
+      You are an independent software architect. Plan the task below WITHOUT coordinating with any other agent.
+      Task: {{task.title}}
+      {{task.prompt}}
+      Workspace (read-only snapshot): {{workspace.path}}
+      Inspect the codebase as needed. Produce a complete PlanArtifact: goals, non-goals, assumptions, architecture
+      (markdown), ordered steps with files, risks with mitigations, and testable acceptance criteria (AC1…).
+      Set status to "draft".
+
+  - id: plan_claude
+    kind: agent
+    title: Claude Code · Plan B
+    agent: claude
+    role: planner
+    access: read
+    needs: []
+    inputs:
+      task: { from: $task, kinds: [task_input] }
+    tools: [quorum_inspect_diff, quorum_search_papers]
+    output: plan
+    verify: []
+    prompt: |
+      You are an independent systems architect focused on protocols, state machines, edge cases and failure modes.
+      Plan the task below WITHOUT coordinating with any other agent.
+      Task: {{task.title}}
+      {{task.prompt}}
+      Workspace (read-only snapshot): {{workspace.path}}
+      Produce a complete PlanArtifact with explicit boundary conditions in risks and testable acceptance criteria.
+      Set status to "draft".
+
+  # ───────────────────────── 2. Cross-debate & revision ─────────────────────────
+  - id: debate
+    kind: debate
+    title: Cross-debate · plan revision
+    needs: [plan_gemini, plan_claude]
+    inputs:
+      task:   { from: $task, kinds: [task_input] }
+      plan_a: { from: plan_gemini, kinds: [plan] }
+      plan_b: { from: plan_claude, kinds: [plan] }
+    participants:
+      - { agent: gemini, planInput: plan_a }
+      - { agent: claude, planInput: plan_b }
+    rounds: 1
+    output: plan_set
+    prompt: |
+      Task: {{task.title}}
+      Your plan and the competing plan are attached. Critique the other plan point by point (concrete flaws,
+      missing cases, better alternatives), concede where it is stronger, then output your REVISED PlanArtifact
+      with status "revised". List consensus points and remaining disagreements explicitly.
+      Plan A: {{inputs.plan_a}}
+      Plan B: {{inputs.plan_b}}
+
+  # ───────────────────────── 3. GPT Chat plan review & spec issuance ─────────────────────────
+  - id: plan_review
+    kind: agent
+    title: GPT Chat · Plan review & spec
+    agent: chatgpt
+    role: plan_reviewer
+    access: none
+    needs: [debate]
+    inputs:
+      task:  { from: $task, kinds: [task_input] }
+      plans: { from: debate, kinds: [plan_set, plan], select: all }
+    tools: []
+    output: review_verdict
+    verify: []
+    onVerdict: { request_changes: pause, reject: fail }
+    prompt: |
+      You are the plan arbiter. Review the debated plans for the task "{{task.title}}":
+      {{inputs.plans}}
+      Decide: approve | request_changes | reject (subject "plan"). If you approve, you MUST include
+      `approvedPlan`: a single merged, unambiguous development spec (status "approved") resolving every listed
+      disagreement, with acceptance criteria that the implementation and test loops will be judged against.
+
+  # ───────────────────────── 4. Code development & review loop (shared workspace, serial writes) ─────────────────────────
+  - id: code_review_loop
+    kind: loop
+    title: Codex ⇄ DeepSeek Harness · implement & review
+    loopType: maker_checker
+    needs: [plan_review]
+    inputs:
+      task: { from: $task, kinds: [task_input] }
+      spec: { from: plan_review, kinds: [review_verdict, plan_set, plan] }
+    maxIterations: 3
+    onExhausted: pause
+    stagnationWindow: 2
+    maker:
+      agent: codex
+      access: write
+      tools: [quorum_inspect_diff, quorum_create_checkpoint, quorum_request_approval]
+      output: patch_checkpoint
+      verify:
+        - name: verify
+          run: ./.quorum/verify.sh
+          required: true
+          timeoutSec: 1800
+      prompt: |
+        Implement the approved spec in this workspace (you hold the write lock). Iteration {{loop.iteration}}/{{loop.maxIterations}}.
+        Spec (use `approvedPlan` if present): {{inputs.spec}}
+        Open review issues to fix (empty on first iteration): {{loop.previousIssues}}
+        Make focused, complete changes, keep tests passing, add tests for new behaviour.
+        Provide an executable .quorum/verify.sh that runs the workspace's required checks.
+        In your PatchCheckpoint list `addressedIssueIds` (issue fingerprints you fixed) and a concise summary.
+    checker:
+      agent: deepseek
+      access: read
+      tools: [quorum_inspect_diff]
+      output: review_verdict
+      verify: []
+      prompt: |
+        Independently review the patch against the spec (subject "patch"). Iteration {{loop.iteration}}/{{loop.maxIterations}}.
+        Spec: {{inputs.spec}}
+        Patch checkpoint (engine-verified stats & verify results): {{loop.makerArtifact}}
+        Your previous verdict (null on first iteration): {{loop.previousArtifact}}
+        Use quorum_inspect_diff for the full diff. Hunt for logic bugs, concurrency/safety issues, boundary
+        conditions, missing tests and spec deviations. Mark issues from earlier iterations "resolved" when fixed.
+        decision=approve only if no critical/major issue remains open.
+    exit:
+      approveDecision: approve
+      blockingSeverities: [critical, major]
+      requireVerifyPass: true
+
+  # ───────────────────────── 5. Antigravity autonomous test & aesthetic polish loop ─────────────────────────
+  - id: test_polish_loop
+    kind: loop
+    title: Antigravity · test & aesthetic polish
+    loopType: self_refine
+    needs: [code_review_loop]
+    inputs:
+      spec:  { from: plan_review, kinds: [review_verdict, plan_set, plan] }
+      patch: { from: code_review_loop, kinds: [patch_checkpoint] }
+    maxIterations: 3
+    onExhausted: pause
+    stagnationWindow: 2
+    worker:
+      agent: agy
+      access: write
+      tools: [quorum_inspect_diff, quorum_create_checkpoint, quorum_request_approval]
+      output: test_polish_report
+      verify:
+        - name: verify
+          run: ./.quorum/verify.sh
+          required: true
+          timeoutSec: 1800
+        - name: e2e
+          run: ./.quorum/e2e.sh
+          required: true
+          timeoutSec: 3600
+      prompt: |
+        Run the application and its tests, then evaluate functionality, visual aesthetics and interaction quality
+        against the spec. Iteration {{loop.iteration}}/{{loop.maxIterations}}.
+        Spec: {{inputs.spec}}
+        Reviewed patch: {{inputs.patch}}
+        Your previous report (null on first iteration): {{loop.previousArtifact}}
+        Fix every defect you find directly in the workspace, then re-test. Score functional/aesthetic/interaction
+        honestly on 0–10, list defects with fixed=true/false, and save screenshots under .quorum/artifacts/.
+    exit:
+      minScores: { functional: 8, aesthetic: 8, interaction: 8 }
+      requireVerifyPass: true
+
+  # ───────────────────────── 6. ChatGPT final acceptance ─────────────────────────
+  - id: final_acceptance
+    kind: agent
+    title: ChatGPT · Final acceptance
+    agent: chatgpt
+    role: acceptor
+    access: none
+    needs: [test_polish_loop]
+    inputs:
+      task:   { from: $task, kinds: [task_input] }
+      spec:   { from: plan_review, kinds: [review_verdict, plan_set, plan] }
+      patch:  { from: code_review_loop, kinds: [patch_checkpoint] }
+      review: { from: code_review_loop.checker, kinds: [review_verdict], optional: true }
+      tests:  { from: test_polish_loop, kinds: [test_polish_report] }
+    tools: []
+    output: review_verdict
+    verify: []
+    onVerdict: { request_changes: pause, reject: fail }
+    prompt: |
+      Perform final acceptance (subject "acceptance") for "{{task.title}}".
+      Spec: {{inputs.spec}}
+      Earlier reviewed patch: {{inputs.patch}}
+      Last code review of that earlier patch: {{inputs.review}}
+      Final checkpoint and verification evidence: {{inputs.tests}}
+      Assess acceptance against the final checkpoint in the test report. Flag material polish changes
+      requiring independent review as request_changes.
+      Evaluate every acceptance criterion in criteriaResults with evidence. Summarize the delivered change set,
+      residual risks and follow-ups in `summary`. decision=approve only if all criteria are met.
+
+ui:
+  positions:
+    plan_gemini:      { x: 0,    y: 0 }
+    plan_claude:      { x: 0,    y: 200 }
+    debate:           { x: 280,  y: 100 }
+    plan_review:      { x: 560,  y: 100 }
+    code_review_loop: { x: 840,  y: 100 }
+    test_polish_loop: { x: 1120, y: 100 }
+    final_acceptance: { x: 1400, y: 100 }
