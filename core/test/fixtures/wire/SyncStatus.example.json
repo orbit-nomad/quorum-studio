@@ -1,0 +1,48 @@
+{
+  "daemonId": "093de58dc7d2cc01",
+  "daemonName": "Quorum on Build Mac",
+  "certFingerprint": "abababababababababababababababababababababababababababababababab",
+  "identityPublicKey": "RkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkY",
+  "agreementPublicKey": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBg",
+  "settings": {
+    "lanEnabled": true,
+    "tailscaleEnabled": true,
+    "relayEnabled": true,
+    "daemonName": "Quorum on Build Mac",
+    "relayUrl": "wss://relay.example.net"
+  },
+  "lan": {
+    "advertising": true,
+    "port": 47201,
+    "addresses": [
+      "192.168.1.17"
+    ]
+  },
+  "tailscale": {
+    "detected": true,
+    "magicDnsName": "quorum.example.ts.net",
+    "ips": [
+      "100.68.1.17"
+    ],
+    "backendState": "Running"
+  },
+  "relay": {
+    "connected": true,
+    "roomId": "room_example",
+    "lastConnectedAt": 1796248300123
+  },
+  "endpoints": [
+    {
+      "kind": "lan",
+      "url": "https://192.168.1.17:47201",
+      "priority": 10
+    },
+    {
+      "kind": "relay",
+      "url": "wss://relay.example.net",
+      "priority": 30
+    }
+  ],
+  "pairedDevices": 2,
+  "connectedClients": 1
+}

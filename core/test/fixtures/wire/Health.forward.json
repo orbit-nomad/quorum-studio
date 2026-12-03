@@ -1,0 +1,19 @@
+{
+  "status": "migrating",
+  "protocolVersion": 1,
+  "version": "0.1.0",
+  "daemonId": "093de58dc7d2cc01",
+  "daemonName": "Quorum on Build Mac",
+  "startedAt": 1796248300123,
+  "uptimeMs": 1,
+  "capabilities": [
+    "worktree",
+    "bonjour",
+    "relay",
+    "gh",
+    "future_capability"
+  ],
+  "degradedReasons": [
+    "gemini_cli_binary_missing"
+  ]
+}

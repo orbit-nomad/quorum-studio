@@ -1,0 +1,6 @@
+{
+  "label": "Primary OpenAI account",
+  "provider": "openai",
+  "kind": "official_cli",
+  "models": []
+}

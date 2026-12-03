@@ -1,0 +1,17 @@
+{
+  "workflowId": "default-six-agent",
+  "nodeId": "code_review_loop",
+  "dryRun": false,
+  "applied": false,
+  "removedEdges": [],
+  "suggestedEdges": [],
+  "inputRebinds": [],
+  "unsatisfiedInputs": [],
+  "collapsedLoops": [],
+  "validation": {
+    "valid": false,
+    "issues": [],
+    "topoOrder": []
+  },
+  "revision": 1
+}

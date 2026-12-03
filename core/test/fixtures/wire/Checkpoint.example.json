@@ -1,0 +1,15 @@
+{
+  "id": "ckpt_requested",
+  "workspaceId": "ws_delivery",
+  "sha": "d5e1deaf23456789abcdef0123456789abcdef012",
+  "ref": "refs/quorum/checkpoints/task_launch/ckpt_requested",
+  "label": "Primary OpenAI account",
+  "reason": "loop_iteration",
+  "stats": {
+    "files": 2,
+    "insertions": 21,
+    "deletions": 8
+  },
+  "createdAt": 1796248300123,
+  "taskId": "task_launch"
+}

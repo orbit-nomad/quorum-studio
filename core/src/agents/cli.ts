@@ -1,0 +1,100 @@
+import { execFile, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
+import { dirname, join } from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import type { AgentAdapter, AgentEventSink, AgentRunRequest, AgentRunResult } from './adapter.ts';
+import { usageFrom } from './adapter.ts';
+import { cliExhaustion } from '../gateway/quota.ts';
+
+type Kind = 'claude_cli'|'agy_cli'|'gemini_cli'|'deepseek_cli';
+const commands = { claude_cli:'claude',agy_cli:'agy',gemini_cli:'gemini',deepseek_cli:'dsh' };
+
+export class CliAdapter implements AgentAdapter {
+  readonly kind: Kind;
+  #command: string;
+  constructor(kind: Kind,command = commands[kind]) { this.kind=kind; this.#command=command; }
+
+  async available() {
+    try {
+      const {stdout} = await promisify(execFile)(this.#command,['--version'],{timeout:5000,maxBuffer:65536});
+      return { ok:true,version:stdout.trim().slice(0,200) };
+    } catch (error) { return { ok:false,reason:(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'binary_missing' : 'probe_failed' }; }
+  }
+
+  async run(req: AgentRunRequest,sink: AgentEventSink,signal: AbortSignal): Promise<AgentRunResult> {
+    const prompt = req.systemPrompt+'\n\n'+req.userPrompt;
+    const read = req.access !== 'write';
+    let args: string[];
+    switch (this.kind) {
+      case 'claude_cli':
+        args=['-p','--output-format','stream-json','--verbose','--include-partial-messages','--model',req.model,'--permission-mode',read ? 'plan' : 'acceptEdits','--strict-mcp-config',...(req.mcpConfigPath ? ['--mcp-config',req.mcpConfigPath] : []),...(req.outputSchema ? ['--json-schema',JSON.stringify(req.outputSchema)] : []),...(req.resumeRef ? ['--resume',req.resumeRef] : [])]; break;
+      case 'agy_cli': {
+        const path = req.outputSchema && req.mcpConfigPath ? join(dirname(req.mcpConfigPath),'schema.json') : undefined;
+        if (path) await writeFile(path,JSON.stringify(req.outputSchema),{mode:0o600});
+        args=['-p',prompt,'--output-format','stream-json','--model',req.model,'--mode',read ? 'plan' : 'accept-edits','--add-dir',req.cwd,
+          ...(read ? ['--sandbox'] : []),...(req.reasoningEffort ? ['--effort',req.reasoningEffort] : []),
+          ...(req.mcpConfigPath ? ['--settings',req.mcpConfigPath] : []),...(path ? ['--json-schema',path] : []),...(req.resumeRef ? ['--conversation',req.resumeRef] : [])];
+        break;
+      }
+      case 'gemini_cli':
+        args=['-p',prompt,'--output-format','stream-json','-m',req.model,'--approval-mode',read ? 'plan' : 'default']; break;
+      case 'deepseek_cli':
+        args=['--profile','headless','--json','--permission-mode',read ? 'read-only' : 'workspace-write','--approval-policy','never',...(req.resumeRef ? ['--session-id',req.resumeRef] : []),'-']; break;
+    }
+    if (signal.aborted) return { status:'interrupted',finalText:'' };
+    const child = spawn(this.#command,args,{ cwd:req.cwd,env:{...process.env,...req.account?.env,...req.env,NO_COLOR:'1'},detached:true });
+    if(child.pid)req.onProcess?.(child.pid);
+    let finalText = '', errorText = '', structured: unknown, failed = false, exhausted = false;
+    let term: NodeJS.Timeout | undefined, kill: NodeJS.Timeout | undefined;
+    const send = (name: NodeJS.Signals) => { if (child.pid) try { process.kill(-child.pid,name); } catch {} };
+    const interrupt = () => {
+      send('SIGINT');
+      term=setTimeout(() => send('SIGTERM'),10000);
+      kill=setTimeout(() => send('SIGKILL'),14500);
+    };
+    const detect = (line: string) => {
+      if (!exhausted && cliExhaustion.test(line)) {
+        exhausted=true;
+        const duration = /(?:resets?|try again) in (\d+)\s*(minute|hour)/i.exec(line);
+        sink.exhaustion('cli_limit_message',duration ? Date.now()+Number(duration[1])*(duration[2]?.toLowerCase()==='hour' ? 3600000 : 60000) : undefined);
+      }
+    };
+    signal.addEventListener('abort',interrupt,{ once:true });
+    const streams = [createInterface({input:child.stdout}),createInterface({input:child.stderr})];
+    streams[0]!.on('line',(line: string) => {
+      let event: Record<string,any>;
+      try { event=JSON.parse(line); } catch { sink.log?.(line); detect(line); return; }
+      if (!event || typeof event !== 'object') return;
+      if (typeof event.session_id === 'string') sink.nativeRef(event.session_id);
+      if (event.type==='result') {
+        failed=event.is_error === true || event.status==='error';
+        if (typeof event.result==='string') { finalText=event.result; if (failed) detect(event.result); }
+        structured=event.structured_output ?? event.structured ?? structured;
+        if (event.usage) sink.usage(usageFrom(event.usage));
+      }
+      const chunk = event.event?.delta?.text ?? (event.role==='assistant' || event.type==='delta' ? event.content ?? event.text : undefined);
+      if (typeof chunk==='string') { finalText+=chunk; sink.delta('text',chunk); }
+      const reasoning = event.event?.delta?.thinking;
+      if (typeof reasoning==='string') sink.delta('reasoning',reasoning);
+      if (event.type==='error') { failed=true; errorText=String(event.message ?? event.error?.message ?? ''); detect(errorText); }
+    });
+    streams[1]!.on('line',(line: string) => { sink.log?.(line); errorText=(errorText+'\n'+line).slice(-4096); detect(line); });
+    child.stdin.on('error',() => {});
+    const exit = new Promise<number>(resolve => {
+      child.once('error',error => { errorText=error.message; });
+      child.once('close',code => resolve(code ?? 1));
+    });
+    child.stdin.end(this.kind==='claude_cli' || this.kind==='deepseek_cli' ? prompt : undefined);
+    try {
+      const code = await exit;
+      if (signal.aborted && !exhausted) return { status:'interrupted',finalText };
+      if (code || failed || exhausted) return { status:'failed',finalText,errorCode:exhausted ? 'E_QUOTA_EXHAUSTED' : /model.*not found|invalid model/i.test(errorText) ? 'E_MODEL_NOT_FOUND' : /not logged in|unauthorized/i.test(errorText) ? 'E_AUTH' : 'E_ADAPTER_CRASH',errorMessage:'Agent CLI failed' };
+      return { status:'completed',finalText,...(structured === undefined ? {} : { structured }) };
+    } finally {
+      signal.removeEventListener('abort',interrupt);
+      clearTimeout(term); clearTimeout(kill);
+      for (const stream of streams) stream.close();
+    }
+  }
+}

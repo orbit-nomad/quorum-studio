@@ -1,0 +1,25 @@
+{
+  "op": "event",
+  "v": 1,
+  "id": "evt_session_delta",
+  "type": "session.delta",
+  "topic": "session:ses_review",
+  "ts": 1796248300123,
+  "volatile": true,
+  "payload": {
+    "sessionId": "ses_review",
+    "messageId": "msg_final",
+    "taskId": "task_launch",
+    "index": 3,
+    "part": "text",
+    "text": "Final results.",
+    "done": true,
+    "usage": {
+      "inputTokens": 42000,
+      "outputTokens": 1934,
+      "cachedInputTokens": 12000,
+      "reasoningTokens": 862,
+      "costUsd": 0.81
+    }
+  }
+}

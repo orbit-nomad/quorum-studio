@@ -1,0 +1,4 @@
+{
+  "decision": "allow_once",
+  "idempotencyKey": "example"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "art_literature_review",
+  "kind": "literature_review",
+  "schemaVersion": 1,
+  "taskId": "task_launch",
+  "nodeId": "code_review_loop",
+  "runId": "run_maker",
+  "iteration": 2,
+  "producedBy": {
+    "agentId": "codex",
+    "model": "gpt-6.2-sol",
+    "engine": false
+  },
+  "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "createdAt": 1796248300123,
+  "body": {
+    "query": "example",
+    "papers": [],
+    "synthesis": "example",
+    "gaps": [],
+    "bibtex": "example"
+  }
+}

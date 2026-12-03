@@ -1,0 +1,7 @@
+{
+  "name": "quorum_run_codex",
+  "description": "example",
+  "inputSchema": {},
+  "writes": false,
+  "defaultPolicy": "allow"
+}

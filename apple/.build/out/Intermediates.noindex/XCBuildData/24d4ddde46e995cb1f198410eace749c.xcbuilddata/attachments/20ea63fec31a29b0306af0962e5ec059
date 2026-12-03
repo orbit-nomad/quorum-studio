@@ -1,0 +1,29 @@
+{
+  "" : {
+    "diagnostics" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/QuorumKitTests-primary.dia",
+    "emit-module-dependencies" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/QuorumKitTests-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/QuorumKitTests-primary-emit-module.dia",
+    "pch" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/QuorumKitTests-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/QuorumKitTests-primary.swiftdeps"
+  },
+  "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/DerivedSources/test_entry_point.swift" : {
+    "const-values" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/test_entry_point.swiftconstvalues",
+    "dependencies" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/test_entry_point.d",
+    "diagnostics" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/test_entry_point.dia",
+    "index-unit-output-path" : "/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/test_entry_point.o",
+    "llvm-bc" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/test_entry_point.bc",
+    "object" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/test_entry_point.o",
+    "swift-dependencies" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/test_entry_point.swiftdeps",
+    "swiftmodule" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/test_entry_point~partial.swiftmodule"
+  },
+  "/Users/xiaohu/orca/projects/quorum-studio/apple/Tests/QuorumKitTests/WireFixtureTests.swift" : {
+    "const-values" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/WireFixtureTests.swiftconstvalues",
+    "dependencies" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/WireFixtureTests.d",
+    "diagnostics" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/WireFixtureTests.dia",
+    "index-unit-output-path" : "/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/WireFixtureTests.o",
+    "llvm-bc" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/WireFixtureTests.bc",
+    "object" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/WireFixtureTests.o",
+    "swift-dependencies" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/WireFixtureTests.swiftdeps",
+    "swiftmodule" : "/Users/xiaohu/orca/projects/quorum-studio/apple/.build/out/Intermediates.noindex/QuorumStudio.build/Debug/QuorumKitTests-p.build/Objects-normal/arm64/WireFixtureTests~partial.swiftmodule"
+  }
+}

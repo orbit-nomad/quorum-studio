@@ -1,0 +1,31 @@
+{
+  "id": "art_patch_checkpoint",
+  "kind": "patch_checkpoint",
+  "schemaVersion": 1,
+  "taskId": "task_launch",
+  "nodeId": "code_review_loop",
+  "runId": "run_maker",
+  "iteration": 2,
+  "producedBy": {
+    "agentId": "codex",
+    "model": "gpt-6.2-sol",
+    "engine": false
+  },
+  "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "createdAt": 1796248300123,
+  "body": {
+    "checkpointId": "example",
+    "sha": "d5e1deaf23456789abcdef0123456789abcdef012",
+    "baseCheckpointId": "example",
+    "stats": {
+      "files": 1,
+      "insertions": 1,
+      "deletions": 1
+    },
+    "files": [],
+    "verify": [],
+    "summary": "example",
+    "addressedIssueIds": [],
+    "notes": []
+  }
+}

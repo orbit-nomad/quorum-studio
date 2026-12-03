@@ -1,0 +1,5 @@
+{
+  "op": "error",
+  "code": "forbidden",
+  "message": "Some topics are unavailable"
+}

@@ -1,0 +1,5 @@
+{
+  "decision": "allow_once",
+  "grantIterations": 3,
+  "idempotencyKey": "46cc8fb5-b53e-44e9-90bf-a4ecb72cb81e"
+}

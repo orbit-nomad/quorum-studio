@@ -1,0 +1,34 @@
+{
+  "op": "event",
+  "v": 1,
+  "id": "evt_approval_resolved",
+  "seq": 4294967307,
+  "type": "approval.resolved",
+  "topic": "approvals",
+  "ts": 1796248300123,
+  "volatile": false,
+  "payload": {
+    "id": "apr_loop",
+    "kind": "loop_exhausted",
+    "state": "allowed",
+    "risk": "medium",
+    "title": "Review loop has stagnated",
+    "summary": "Review the remaining issue before granting more iterations.",
+    "files": [
+      "src/server.ts"
+    ],
+    "provenance": "quorum",
+    "allowAlways": false,
+    "allowGrantIterations": true,
+    "requestedAt": 1796248300123,
+    "taskId": "task_launch",
+    "nodeId": "code_review_loop",
+    "expiresAt": 1796249200123,
+    "decision": "allow_once",
+    "resolvedAt": 1796248303333,
+    "resolvedBy": {
+      "deviceId": "dev_phone",
+      "deviceName": "iPhone"
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "id": "art_plan",
+  "kind": "plan",
+  "schemaVersion": 1,
+  "taskId": "task_launch",
+  "nodeId": "code_review_loop",
+  "runId": "run_maker",
+  "iteration": 2,
+  "producedBy": {
+    "agentId": "codex",
+    "model": "gpt-6.2-sol",
+    "engine": false
+  },
+  "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "createdAt": 1796248300123,
+  "body": {
+    "title": "Prepare release verification",
+    "summary": "example",
+    "goals": [],
+    "nonGoals": [],
+    "assumptions": [],
+    "architecture": "example",
+    "steps": [
+      {
+        "id": "S1",
+        "title": "Check timeout handling",
+        "detail": "Add integration coverage for idle WebSocket clients.",
+        "dependsOn": [],
+        "files": [
+          "core/src/api/ws.ts"
+        ]
+      }
+    ],
+    "risks": [],
+    "acceptanceCriteria": [
+      {
+        "id": "AC1",
+        "description": "An idle client reconnects and replays",
+        "verification": "test"
+      }
+    ],
+    "filesToTouch": [],
+    "openQuestions": [],
+    "status": "draft"
+  }
+}

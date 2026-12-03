@@ -1,0 +1,25 @@
+{
+  "name": "quorum-studio",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12.0 <25"
+  },
+  "workspaces": [
+    "core",
+    "mcp"
+  ],
+  "scripts": {
+    "dev": "node --watch core/src/main.ts serve",
+    "start": "node core/src/main.ts serve",
+    "mcp": "node mcp/src/main.ts --stdio",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-reporter=spec 'core/test/**/*.test.ts' 'mcp/test/**/*.test.ts'",
+    "codex:gen": "node core/src/agents/generate-codex.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.0"
+  }
+}

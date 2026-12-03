@@ -1,0 +1,6 @@
+{
+  "type": "tool_call",
+  "callId": "call_probe",
+  "name": "quorum_inspect_diff",
+  "argumentsJson": "{\"maxBytes\":2048}"
+}

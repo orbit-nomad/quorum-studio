@@ -1,0 +1,9 @@
+{
+  "op": "subscribe",
+  "topics": [
+    "task:*",
+    "approvals",
+    "quota"
+  ],
+  "sinceSeq": 4294967307
+}

@@ -1,0 +1,14 @@
+{
+  "accountId": "acct_primary",
+  "window": "24h",
+  "bucketMs": 3600000,
+  "points": [
+    {
+      "t": 1796248300123,
+      "inputTokens": 30000,
+      "outputTokens": 862,
+      "costUsd": 0.53,
+      "usedPercent": 82.5
+    }
+  ]
+}

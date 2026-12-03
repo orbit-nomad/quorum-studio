@@ -1,0 +1,20 @@
+{
+  "name": "@quorum/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "quorumd": "./src/main.ts"
+  },
+  "exports": {
+    "./protocol": "./src/protocol/index.ts"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "yaml": "^2.8.0",
+    "zod": "^4.0.0"
+  },
+  "optionalDependencies": {
+    "node-pty": "^1.1.0"
+  }
+}

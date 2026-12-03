@@ -1,0 +1,9 @@
+{
+  "op": "hello",
+  "protocolVersion": 1,
+  "daemonId": "093de58dc7d2cc01",
+  "serverTime": 1796248300123,
+  "lastSeq": 4294967307,
+  "oldestSeq": 4294967290,
+  "scope": "full"
+}

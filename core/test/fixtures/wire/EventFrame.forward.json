@@ -1,0 +1,15 @@
+{
+  "op": "event",
+  "v": 1,
+  "id": "evt_future",
+  "seq": 4294967807,
+  "type": "workflow.future_event",
+  "topic": "task:task_launch",
+  "ts": 1796248300123,
+  "volatile": false,
+  "payload": {
+    "future": [
+      "unknown"
+    ]
+  }
+}

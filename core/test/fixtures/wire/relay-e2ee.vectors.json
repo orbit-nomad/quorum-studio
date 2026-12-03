@@ -1,0 +1,34 @@
+{
+  "roomId": "AeURIM-WOHzwvY2VXZ3TVL",
+  "deviceId": "dev_qk_vector",
+  "deviceStatic": {
+    "privateKey": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc",
+    "publicKey": "8T_vPvqVmKKiP8dWv2iP6LvX9s-VKLuu87REJojwqzE"
+  },
+  "deviceEphemeral": {
+    "privateKey": "QEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEA",
+    "publicKey": "17XoHTNuV4sTuNcG6C0GHjA4yWvOZs3PUNVmuW3buhA"
+  },
+  "daemonStatic": {
+    "privateKey": "uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLg",
+    "publicKey": "DHL4HGiJOTyE1WDxT_xUeNx0zEBn-xHHJiQyMhfAWHM"
+  },
+  "daemonEphemeral": {
+    "privateKey": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE",
+    "publicKey": "QElQLbksojQsP5LaxdbefIXbXfVAeltJls458u-36Cc"
+  },
+  "k_d2s": "pHSjC9VZ_8MYC9V90ApfiZDLk2H8a-xAKQAkjg5enrc",
+  "k_s2d": "2WklWYXX5ABQyrKHL9UnygvN_QVxSkmYIEvRKTxvZRs",
+  "payload": {
+    "t": "req",
+    "id": "vector",
+    "method": "GET",
+    "path": "/api/v1/health",
+    "auth": "vector-device-token"
+  },
+  "op": "frame",
+  "from": "dev_qk_vector",
+  "to": "daemon",
+  "n": "AAAAAAAAAAAAAAAA",
+  "ct": "PMbR0P_H-cXh1kTdwN1TSVRlNX0QC6V2l4fEMd5BJ1EKElNozJhBnh-XC4OKtn2i5FIXulUVFecarprm32Wi5pwhLBbZLJ5naL68A98P_mOlJOwXFDeYWR0Dx5fCzVmhm4klAFU5yK_oyTULrw"
+}

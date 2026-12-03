@@ -1,0 +1,34 @@
+{
+  "id": "art_test_polish_report",
+  "kind": "test_polish_report",
+  "schemaVersion": 1,
+  "taskId": "task_launch",
+  "nodeId": "code_review_loop",
+  "runId": "run_maker",
+  "iteration": 2,
+  "producedBy": {
+    "agentId": "codex",
+    "model": "gpt-6.2-sol",
+    "engine": false
+  },
+  "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "createdAt": 1796248300123,
+  "body": {
+    "passed": false,
+    "checks": [],
+    "checkpointId": "example",
+    "scores": {
+      "functional": 1,
+      "aesthetic": 1,
+      "interaction": 1
+    },
+    "thresholds": {
+      "functional": 1,
+      "aesthetic": 1,
+      "interaction": 1
+    },
+    "defects": [],
+    "fixesApplied": [],
+    "screenshots": []
+  }
+}

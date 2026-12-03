@@ -1,0 +1,38 @@
+{
+  "op": "event",
+  "v": 1,
+  "id": "evt_workspace_diff",
+  "seq": 4294967307,
+  "type": "workspace.diff",
+  "topic": "workspace:item_example",
+  "ts": 1796248300123,
+  "volatile": false,
+  "payload": {
+    "workspaceId": "item_example",
+    "taskId": "task_launch",
+    "nodeRunId": "run_maker",
+    "checkpointId": "ckpt_requested",
+    "base": "d5e1deaf23456789abcdef0123456789abcdef012",
+    "files": [
+      {
+        "path": "src/server.ts",
+        "oldPath": "src/daemon.ts",
+        "status": "renamed",
+        "insertions": 21,
+        "deletions": 8
+      },
+      {
+        "path": "coverage.dat",
+        "status": "binary",
+        "insertions": 0,
+        "deletions": 0
+      }
+    ],
+    "stats": {
+      "files": 2,
+      "insertions": 21,
+      "deletions": 8
+    },
+    "truncated": false
+  }
+}

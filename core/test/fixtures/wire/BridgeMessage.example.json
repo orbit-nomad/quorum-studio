@@ -1,0 +1,8 @@
+{
+  "seq": 4294967307,
+  "correlationId": "example",
+  "direction": "to_chatgpt",
+  "content": "|from_quorum|: Review the final checkpoint.",
+  "expiresAt": 1796248300123,
+  "createdAt": 1796248300123
+}

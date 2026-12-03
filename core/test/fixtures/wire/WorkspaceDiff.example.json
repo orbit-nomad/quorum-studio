@@ -1,0 +1,27 @@
+{
+  "workspaceId": "ws_delivery",
+  "base": "d5e1deaf23456789abcdef0123456789abcdef012",
+  "head": "worktree",
+  "stats": {
+    "files": 2,
+    "insertions": 21,
+    "deletions": 8
+  },
+  "files": [
+    {
+      "path": "src/server.ts",
+      "oldPath": "src/daemon.ts",
+      "status": "renamed",
+      "insertions": 21,
+      "deletions": 8
+    },
+    {
+      "path": "coverage.dat",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0
+    }
+  ],
+  "truncated": false,
+  "patch": "diff --git a/src/daemon.ts b/src/server.ts\nrename from src/daemon.ts\nrename to src/server.ts\n"
+}

@@ -1,0 +1,5 @@
+{
+  "op": "resync_required",
+  "reason": "since_too_old",
+  "lastSeq": 4294967307
+}

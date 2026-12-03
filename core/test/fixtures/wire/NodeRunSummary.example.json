@@ -1,0 +1,23 @@
+{
+  "taskId": "task_launch",
+  "nodeId": "code_review_loop",
+  "runId": "run_maker",
+  "kind": "loop",
+  "state": "waiting_approval",
+  "attempt": 1,
+  "iteration": 3,
+  "usage": {
+    "inputTokens": 42000,
+    "outputTokens": 1934,
+    "cachedInputTokens": 12000,
+    "reasoningTokens": 862,
+    "costUsd": 0.81
+  },
+  "maxIterations": 5,
+  "loopId": "code_review_loop",
+  "role": "checker",
+  "agentId": "deepseek",
+  "model": "deepseek-v4.1-flash",
+  "sessionId": "ses_review",
+  "startedAt": 1796248285123
+}

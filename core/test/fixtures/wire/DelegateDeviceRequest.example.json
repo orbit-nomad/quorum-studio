@@ -1,0 +1,7 @@
+{
+  "deviceName": "example",
+  "platform": "watchos",
+  "scope": "approve",
+  "devicePublicKey": "example",
+  "deviceAgreementKey": "example"
+}

@@ -1,0 +1,10 @@
+{
+  "id": "codex",
+  "displayName": "Codex",
+  "adapter": "codex_app_server",
+  "model": "gpt-6.2-sol",
+  "reasoningEffort": "high",
+  "fallbackAdapters": [],
+  "accountPool": [],
+  "enabled": true
+}

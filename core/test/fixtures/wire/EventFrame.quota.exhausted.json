@@ -1,0 +1,26 @@
+{
+  "op": "event",
+  "v": 1,
+  "id": "evt_quota_exhausted",
+  "seq": 4294967307,
+  "type": "quota.exhausted",
+  "topic": "quota",
+  "ts": 1796248300123,
+  "volatile": false,
+  "payload": {
+    "accountId": "acct_primary",
+    "provider": "openai",
+    "model": "gpt-6.2-sol",
+    "signal": "http_429_quota",
+    "httpStatus": 429,
+    "action": "paused",
+    "affectedTaskIds": [
+      "task_launch"
+    ],
+    "checkpointIds": [
+      "ckpt_requested"
+    ],
+    "resetAt": 1796251900123,
+    "message": "Quorum paused the task for account quota."
+  }
+}

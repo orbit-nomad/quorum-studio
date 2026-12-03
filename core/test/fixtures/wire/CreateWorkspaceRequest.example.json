@@ -1,0 +1,5 @@
+{
+  "name": "Quorum Studio",
+  "path": "src/server.ts",
+  "kind": "repo"
+}

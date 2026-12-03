@@ -1,0 +1,7 @@
+{
+  "title": "Prepare release verification",
+  "prompt": "example",
+  "workflowId": "default-six-agent",
+  "workspaceId": "ws_delivery",
+  "attachments": []
+}

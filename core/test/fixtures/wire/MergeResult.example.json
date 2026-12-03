@@ -1,0 +1,6 @@
+{
+  "ok": false,
+  "strategy": "merge",
+  "targetBranch": "example",
+  "conflicts": []
+}

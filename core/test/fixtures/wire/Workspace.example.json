@@ -1,0 +1,34 @@
+{
+  "id": "item_example",
+  "name": "Quorum Studio",
+  "kind": "worktree",
+  "path": "/tmp/quorum/worktrees/task_launch/main",
+  "dirty": true,
+  "lock": {
+    "held": true,
+    "holder": {
+      "kind": "node_run",
+      "id": "run_maker",
+      "taskId": "task_launch"
+    },
+    "acquiredAt": 1796248300123,
+    "waiters": 2
+  },
+  "policy": {
+    "bridge": "read",
+    "tools": {
+      "quorum_inspect_diff": "allow"
+    },
+    "allowNetwork": true,
+    "protectedPaths": [
+      ".git/**",
+      ".env*"
+    ]
+  },
+  "createdAt": 1796248300123,
+  "updatedAt": 1796248300123,
+  "repoRoot": "/tmp/workbench",
+  "parentWorkspaceId": "ws_repository",
+  "branch": "quorum/launch",
+  "headSha": "d5e1deaf23456789abcdef0123456789abcdef012"
+}

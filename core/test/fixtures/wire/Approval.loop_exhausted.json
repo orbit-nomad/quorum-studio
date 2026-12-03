@@ -1,0 +1,18 @@
+{
+  "id": "apr_loop",
+  "kind": "loop_exhausted",
+  "state": "pending",
+  "risk": "medium",
+  "title": "Review loop has stagnated",
+  "summary": "Review the remaining issue before granting more iterations.",
+  "files": [
+    "src/server.ts"
+  ],
+  "provenance": "quorum",
+  "allowAlways": false,
+  "allowGrantIterations": true,
+  "requestedAt": 1796248300123,
+  "taskId": "task_launch",
+  "nodeId": "code_review_loop",
+  "expiresAt": 1796249200123
+}

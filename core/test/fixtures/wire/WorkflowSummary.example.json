@@ -1,0 +1,11 @@
+{
+  "id": "default-six-agent",
+  "name": "Default Six-Agent Delivery",
+  "description": "Parallel Gemini + Claude Code planning with cross-debate, GPT Chat plan review, Codex ⇄ DeepSeek implementation/review loop, Antigravity autonomous test & aesthetic polish loop, ChatGPT final acceptance.",
+  "mode": "serial_shared",
+  "builtin": true,
+  "revision": 3,
+  "nodeCount": 7,
+  "valid": true,
+  "updatedAt": 1796248300123
+}

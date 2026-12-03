@@ -1,0 +1,17 @@
+{
+  "op": "event",
+  "v": 1,
+  "id": "evt_terminal_output",
+  "type": "terminal.output",
+  "topic": "terminal:term_shell",
+  "ts": 1796248300123,
+  "volatile": true,
+  "payload": {
+    "terminalId": "term_shell",
+    "workspaceId": "item_example",
+    "offset": 4294968179,
+    "dataB64": "aGVsbG8K",
+    "stream": "stdout",
+    "gap": true
+  }
+}

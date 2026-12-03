@@ -1,0 +1,37 @@
+{
+  "workflowId": "default-six-agent",
+  "nodeId": "plan_review",
+  "dryRun": true,
+  "applied": false,
+  "removedEdges": [
+    {
+      "from": "debate",
+      "to": "plan_review"
+    }
+  ],
+  "suggestedEdges": [
+    {
+      "from": "debate",
+      "to": "code_review_loop"
+    }
+  ],
+  "inputRebinds": [
+    {
+      "nodeId": "code_review_loop",
+      "input": "spec",
+      "fromBefore": "plan_review",
+      "fromAfter": "debate"
+    }
+  ],
+  "unsatisfiedInputs": [],
+  "collapsedLoops": [],
+  "validation": {
+    "valid": true,
+    "issues": [],
+    "topoOrder": [
+      "debate",
+      "code_review_loop"
+    ]
+  },
+  "revision": 3
+}

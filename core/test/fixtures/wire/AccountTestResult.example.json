@@ -1,0 +1,39 @@
+{
+  "ok": true,
+  "latencyMs": 72,
+  "model": "gpt-6.2-sol",
+  "quota": {
+    "accountId": "acct_primary",
+    "provider": "openai",
+    "label": "Primary OpenAI account",
+    "severity": "yellow",
+    "exhausted": false,
+    "windows": [
+      {
+        "window": "5h",
+        "usedPercent": 82.5,
+        "resetAt": 1796251900123,
+        "source": "cli_status"
+      },
+      {
+        "window": "rpm",
+        "usedPercent": 11,
+        "source": "rate_limit_headers"
+      }
+    ],
+    "primarySource": "cli_status",
+    "confidence": "exact",
+    "sampledAt": 1796248300123,
+    "staleAt": 1796248900123,
+    "usedPercent": 82.5,
+    "balance": {
+      "amount": 12.5,
+      "currency": "USD"
+    },
+    "burnRate": {
+      "tokensPerMin": 617,
+      "costUsdPerHour": 0.93
+    },
+    "projectedExhaustAt": 1796248683566
+  }
+}

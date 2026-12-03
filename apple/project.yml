@@ -1,0 +1,103 @@
+name: QuorumStudio
+options:
+  bundleIdPrefix: studio.quorum
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+    watchOS: "10.0"
+  xcodeVersion: "16.0"
+
+packages:
+  QuorumStudioLocal:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+
+targets:
+  QuorumMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/QuorumMac
+    dependencies:
+      - package: QuorumStudioLocal
+        product: QuorumKit
+      - package: QuorumStudioLocal
+        product: QuorumUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.quorum.mac
+        INFOPLIST_KEY_CFBundleDisplayName: Quorum Studio
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+
+  QuorumPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS
+        excludes:
+          - LiveActivity/**
+          - Info.plist
+    info:
+      path: iOS/Info.plist
+    dependencies:
+      - package: QuorumStudioLocal
+        product: QuorumKit
+      - package: QuorumStudioLocal
+        product: QuorumUI
+      - target: QuorumLiveActivities
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.quorum.ios
+        INFOPLIST_KEY_CFBundleDisplayName: Quorum Studio
+
+  QuorumLiveActivities:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: iOS/LiveActivity
+    dependencies:
+      - package: QuorumStudioLocal
+        product: QuorumKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.quorum.ios.live-activities
+
+  QuorumWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: watchOS
+        excludes:
+          - Complications/**
+          - Info.plist
+    info:
+      path: watchOS/Info.plist
+    dependencies:
+      - package: QuorumStudioLocal
+        product: QuorumKit
+      - package: QuorumStudioLocal
+        product: QuorumUI
+      - target: QuorumWatchComplications
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.quorum.watch
+        WK_APPLICATION: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Quorum
+
+  QuorumWatchComplications:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: watchOS/Complications
+    dependencies:
+      - package: QuorumStudioLocal
+        product: QuorumKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.quorum.watch.complications

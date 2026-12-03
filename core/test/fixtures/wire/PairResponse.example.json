@@ -1,0 +1,11 @@
+{
+  "deviceId": "example",
+  "deviceToken": "example",
+  "scope": "full",
+  "daemonId": "093de58dc7d2cc01",
+  "daemonName": "Quorum on Build Mac",
+  "certFingerprint": "example",
+  "identityPublicKey": "example",
+  "agreementPublicKey": "example",
+  "endpoints": []
+}

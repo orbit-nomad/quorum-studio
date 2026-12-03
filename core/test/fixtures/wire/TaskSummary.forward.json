@@ -1,0 +1,28 @@
+{
+  "id": "task_launch",
+  "title": "Prepare release verification",
+  "mode": "serial_shared",
+  "workflowId": "default-six-agent",
+  "workflowRevision": 3,
+  "workspaceId": "ws_delivery",
+  "state": "waiting_capacity",
+  "hudStatus": "future_hud",
+  "currentNodeIds": [
+    "code_review_loop"
+  ],
+  "progress": {
+    "done": 4,
+    "total": 7
+  },
+  "usage": {
+    "inputTokens": 42000,
+    "outputTokens": 1934,
+    "cachedInputTokens": 12000,
+    "reasoningTokens": 862,
+    "costUsd": 0.81
+  },
+  "createdAt": 1796248300123,
+  "updatedAt": 1796248300123,
+  "pauseReason": "loop_stagnation",
+  "startedAt": 1796248267343
+}

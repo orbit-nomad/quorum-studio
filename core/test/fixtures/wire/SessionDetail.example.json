@@ -1,0 +1,26 @@
+{
+  "session": {
+    "id": "ses_review",
+    "title": "Prepare release verification",
+    "agentId": "deepseek",
+    "adapter": "deepseek_cli",
+    "model": "deepseek-v4.1-flash",
+    "mount": "read",
+    "state": "idle",
+    "usage": {
+      "inputTokens": 42000,
+      "outputTokens": 1934,
+      "cachedInputTokens": 12000,
+      "reasoningTokens": 862,
+      "costUsd": 0.81
+    },
+    "createdAt": 1796248300123,
+    "taskId": "task_launch",
+    "nodeId": "code_review_loop",
+    "workspaceId": "ws_delivery",
+    "canSteer": false,
+    "lastMessageAt": 1796248300123
+  },
+  "messageCount": 21,
+  "lastSeq": 4294967307
+}

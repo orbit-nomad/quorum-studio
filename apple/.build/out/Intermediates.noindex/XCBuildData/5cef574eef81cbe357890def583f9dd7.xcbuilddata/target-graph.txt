@@ -1,0 +1,18 @@
+Target dependency graph (6 targets)
+Target 'AllExcludingTests' in project 'Aggregate'
+➜ Explicit dependency on target 'QuorumKit-product' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumUI-product' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumMac-product' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumKit' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumUI' in project 'QuorumStudio'
+Target 'QuorumMac-product' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumKit' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumUI' in project 'QuorumStudio'
+Target 'QuorumUI-product' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumUI' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumKit' in project 'QuorumStudio'
+Target 'QuorumUI' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumKit' in project 'QuorumStudio'
+Target 'QuorumKit-product' in project 'QuorumStudio'
+➜ Explicit dependency on target 'QuorumKit' in project 'QuorumStudio'
+Target 'QuorumKit' in project 'QuorumStudio' (no dependencies)

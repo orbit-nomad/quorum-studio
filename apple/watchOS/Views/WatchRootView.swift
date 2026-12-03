@@ -1,0 +1,106 @@
+import QuorumKit
+import QuorumUI
+import SwiftUI
+
+struct WatchRootView: View {
+    @Bindable var store: QuorumAppStore
+    @State private var voiceNote: String = ""
+
+    var body: some View {
+        TabView {
+            // Screen 1: Approvals First (2-second glance & 1-tap decision)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let approval = store.pendingApprovals.first {
+                        Text(approval.title)
+                            .font(.headline)
+                            .lineLimit(2)
+                        Text(approval.summary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                        Button {
+                            Task { await store.resolveApproval(approval, decision: .allowOnce) }
+                        } label: {
+                            Label("Allow", systemImage: "checkmark")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+
+                        Button(role: .destructive) {
+                            Task { await store.resolveApproval(approval, decision: .deny) }
+                        } label: {
+                            Label("Deny", systemImage: "xmark")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        VStack(spacing: 6) {
+                            Image(systemName: "checkmark.shield.fill")
+                                .font(.title2)
+                                .foregroundStyle(.green)
+                            Text("All Clear")
+                                .font(.headline)
+                            Text("No pending approvals")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 20)
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+            .containerBackground(.black, for: .tabView)
+
+            // Screen 2: Active Pipeline + Pause/Resume + Quick Steer
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let task = store.activeTask {
+                        Text(task.title)
+                            .font(.footnote.weight(.semibold))
+                            .lineLimit(2)
+                        ProgressView(value: Double(task.progress.done), total: max(Double(task.progress.total), 1))
+                        Text("Step \(task.progress.done)/\(task.progress.total) · \(task.hudStatus.rawValue)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Button {
+                            Task { await store.togglePauseActiveTask() }
+                        } label: {
+                            Label(task.state == .paused ? "Resume" : "Pause", systemImage: task.state == .paused ? "play.fill" : "pause.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        TextField("Voice steer…", text: $voiceNote)
+                            .onSubmit {
+                                let msg = voiceNote
+                                voiceNote = ""
+                                Task { await store.sendChatMessage(text: msg) }
+                            }
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+            .containerBackground(.black, for: .tabView)
+
+            // Screen 3: Quota Glance Grid
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ForEach(store.quotaOverview.items.prefix(6)) { snap in
+                        VStack(spacing: 4) {
+                            QuotaRingGauge(snapshot: snap, size: 42, lineWidth: 4)
+                            Text(snap.provider.rawValue.capitalized)
+                                .font(.caption2)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+            .containerBackground(.black, for: .tabView)
+        }
+        .tabViewStyle(.verticalPage)
+    }
+}

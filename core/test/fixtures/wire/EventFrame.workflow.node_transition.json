@@ -1,0 +1,26 @@
+{
+  "op": "event",
+  "v": 1,
+  "id": "evt_workflow_node_transition",
+  "seq": 4294967307,
+  "type": "workflow.node_transition",
+  "topic": "task:task_launch",
+  "ts": 1796248300123,
+  "volatile": false,
+  "payload": {
+    "taskId": "task_launch",
+    "workflowId": "default-six-agent",
+    "nodeId": "code_review_loop",
+    "runId": "run_maker",
+    "kind": "loop",
+    "loopId": "code_review_loop",
+    "role": "checker",
+    "iteration": 3,
+    "attempt": 1,
+    "maxIterations": 5,
+    "from": "running",
+    "to": "waiting_approval",
+    "agentId": "deepseek",
+    "model": "deepseek-v4.1-flash"
+  }
+}

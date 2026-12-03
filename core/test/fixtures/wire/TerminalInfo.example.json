@@ -1,0 +1,10 @@
+{
+  "id": "item_example",
+  "workspaceId": "ws_delivery",
+  "command": [],
+  "cols": 1,
+  "rows": 1,
+  "pty": false,
+  "state": "running",
+  "createdAt": 1796248300123
+}

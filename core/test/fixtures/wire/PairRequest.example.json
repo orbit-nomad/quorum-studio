@@ -1,0 +1,9 @@
+{
+  "code": "example",
+  "method": "qr",
+  "deviceName": "example",
+  "platform": "macos",
+  "devicePublicKey": "example",
+  "deviceAgreementKey": "example",
+  "proof": "example"
+}

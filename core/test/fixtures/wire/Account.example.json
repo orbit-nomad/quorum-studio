@@ -1,0 +1,29 @@
+{
+  "id": "acct_primary",
+  "label": "Primary OpenAI account",
+  "provider": "openai",
+  "kind": "relay",
+  "models": [
+    "gpt-6.2-sol"
+  ],
+  "modelAliases": {
+    "fast": "gpt-6.2-sol"
+  },
+  "priority": 1,
+  "enabled": true,
+  "hasSecret": true,
+  "balanceProbe": {
+    "kind": "custom_json",
+    "url": "https://relay.example.net/plan",
+    "remainingPath": "quota.remaining",
+    "totalPath": "quota.total",
+    "intervalSec": 300
+  },
+  "windowLimits": [],
+  "health": "healthy",
+  "createdAt": 1796248300123,
+  "updatedAt": 1796248300123,
+  "dialect": "openai",
+  "baseUrl": "https://relay.example.net/v1",
+  "secretHint": "…a1b2"
+}

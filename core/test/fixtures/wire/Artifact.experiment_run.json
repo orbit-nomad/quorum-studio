@@ -1,0 +1,36 @@
+{
+  "id": "art_experiment_run",
+  "kind": "experiment_run",
+  "schemaVersion": 1,
+  "taskId": "task_launch",
+  "nodeId": "code_review_loop",
+  "runId": "run_maker",
+  "iteration": 2,
+  "producedBy": {
+    "agentId": "codex",
+    "model": "gpt-6.2-sol",
+    "engine": false
+  },
+  "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "createdAt": 1796248300123,
+  "body": {
+    "runId": "run_maker",
+    "status": "succeeded",
+    "commitSha": "example",
+    "checkpointId": "example",
+    "configHash": "example",
+    "seed": 431,
+    "runtime": {
+      "kind": "local"
+    },
+    "command": "npm test",
+    "envLock": "example",
+    "metrics": {
+      "accuracy": 0.928,
+      "throughput": 821.1
+    },
+    "logsPath": "example",
+    "durationMs": 1,
+    "exitCode": 0
+  }
+}

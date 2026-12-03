@@ -1,0 +1,32 @@
+{
+  "id": "art_experiment_spec",
+  "kind": "experiment_spec",
+  "schemaVersion": 1,
+  "taskId": "task_launch",
+  "nodeId": "code_review_loop",
+  "runId": "run_maker",
+  "iteration": 2,
+  "producedBy": {
+    "agentId": "codex",
+    "model": "gpt-6.2-sol",
+    "engine": false
+  },
+  "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "createdAt": 1796248300123,
+  "body": {
+    "hypothesis": "example",
+    "datasets": [],
+    "baselines": [],
+    "metrics": [],
+    "command": "npm test",
+    "envLockPath": "example",
+    "seeds": [],
+    "runtime": {
+      "kind": "local"
+    },
+    "budget": {
+      "maxRuns": 1,
+      "maxWallClockMin": 1
+    }
+  }
+}
