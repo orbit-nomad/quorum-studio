@@ -170,7 +170,7 @@ export class Research {
             log=(await ssh('tail -c 4096 '+q+'/quorum-run.log',AbortSignal.timeout(3000)).catch(()=>({stdout:''}))).stdout;
           }
         } finally {
-          await ssh('if test -r '+q+'/.quorum.pid; then p=$(cat '+q+'/.quorum.pid); case "$p" in (*[!0-9]*|"") ;; (*) kill -TERM -- "-$p" 2>/dev/null || true; sleep 1; kill -KILL -- "-$p" 2>/dev/null || true ;; esac; fi; rm -rf -- '+q,AbortSignal.timeout(6000));
+          await ssh('if test -r '+q+'/.quorum.pid; then p=$(cat '+q+'/.quorum.pid); case "$p" in (*[!0-9]*|"") ;; (*) kill -TERM "-$p" 2>/dev/null || true; sleep 1; kill -KILL "-$p" 2>/dev/null || true ;; esac; fi; rm -rf -- '+q,AbortSignal.timeout(6000));
         }
       }
       signal.throwIfAborted();

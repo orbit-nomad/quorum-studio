@@ -222,3 +222,29 @@ test('quota severity and reset units, Tailscale parsing',()=>{
   assert.deepEqual(parseTailscale({BackendState:'Running',Self:{DNSName:'example.ts.net.',TailscaleIPs:['100.64.0.5']}}),
     {detected:true,magicDnsName:'example.ts.net',ips:['100.64.0.5'],backendState:'Running'});
 });
+
+test('terminal pipe mode emits ordered output and retains only the recent 256 KiB',async t=>{
+  const d=await fixture(t);
+  const {Terminals}=await import('../src/workspace/terminal.ts');
+  const terminals=new Terminals(d.repo,false);
+  t.after(()=>terminals.close());
+  const chunks:number[]=[];
+  let exitCode:number|undefined;
+  const release=d.repo.onVolatile(frame=>{
+    if(frame.type==='terminal.output'){
+      chunks.push(frame.payload.offset);
+      if(frame.payload.exitCode!==undefined)exitCode=frame.payload.exitCode;
+    }
+  });
+  try{
+    const info=await terminals.create(d.workspace,{command:[process.execPath,'-e','process.stdout.write(Buffer.alloc(300000, 97))'],rows:20,cols:80});
+    assert.equal(info.pty,false);
+    await until(()=>exitCode,value=>value===0);
+    const scrollback=terminals.scrollback(d.workspace.id,info.id);
+    assert.equal(scrollback.offset,300000-262144);
+    assert.deepEqual(Buffer.from(scrollback.dataB64,'base64'),Buffer.alloc(262144,97));
+    assert.deepEqual(chunks,[...chunks].sort((a,b)=>a-b));
+    assert.equal(chunks.at(-1),300000);
+    assert.throws(()=>terminals.input(d.workspace.id,info.id,'YQ=='),{status:409});
+  }finally{release();}
+});

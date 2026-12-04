@@ -166,20 +166,24 @@ export class GitManager {
     const env = await this.#env(ws);
     const pre = await this.checkpoint(ws,'pre_rollback',path ? 'Revert '+path : 'Before rollback',target.taskId ? { taskId:target.taskId } : {});
     const diff = await this.#diff(ws,target.sha,pre.sha,env,'stat',path ? [path] : []);
-    for (const file of diff.files) {
-      if(file.oldPath) {
-        await workspacePath(ws.path,file.oldPath);
-        await this.#withIndex(ws,env,index=>this.command(ws.path,['restore','--source='+target.sha,'--worktree','--',':(literal)'+file.oldPath],index));
-      }
-      const absolute = await workspacePath(ws.path,file.path);
-      if (file.status === 'added' || !await this.command(ws.path,['ls-tree',target.sha,'--',':(literal)'+file.path],env)) {
-        await rm(absolute,{force:true});
-      } else {
-        await this.#withIndex(ws,env,index => this.command(ws.path,['restore','--source='+target.sha,'--worktree','--',':(literal)'+file.path],index));
-      }
-    }
+    const paths=[...new Set(diff.files.flatMap(file=>file.oldPath ? [file.oldPath,file.path]:[file.path]))];
+    await this.restorePaths(ws,target,paths);
     await this.checkpoint(ws,'manual','After rollback',target.taskId ? { taskId:target.taskId } : {});
     return pre;
+  }
+
+  async restorePaths(ws:Workspace,target:Checkpoint,paths:string[]):Promise<void> {
+    if(target.workspaceId!==ws.id)throw new ApiError(422,'validation_failed','Checkpoint belongs to another workspace');
+    if(!paths.length)return;
+    const env=await this.#env(ws);
+    await this.#withIndex(ws,env,async index=>{
+      for(const path of paths){
+        const absolute=await workspacePath(ws.path,path);
+        const tracked=await this.command(ws.path,['ls-tree',target.sha,'--',':(literal)'+path],env);
+        if(tracked)await this.command(ws.path,['restore','--source='+target.sha,'--worktree','--',':(literal)'+path],index);
+        else await rm(absolute,{force:true});
+      }
+    });
   }
 
   async readOnlySnapshot(ws: Workspace, checkpoint: Checkpoint): Promise<{ path: string; close: () => Promise<void> }> {
@@ -266,10 +270,10 @@ export class GitManager {
     });
   }
 
-  async pullRequest(ws: Workspace, branch: string, title: string, body: string, draft: boolean): Promise<{ url: string }> {
+  async pullRequest(ws: Workspace, branch: string, title: string, body: string, draft: boolean, sha?:string): Promise<{ url: string }> {
     try { await exec('gh',['auth','status'],{cwd:ws.path,timeout:5000}); }
     catch { throw new ApiError(412,'precondition_failed','gh is missing or unauthenticated'); }
-    await this.command(ws.path,['push','-u','origin',branch]);
+    await this.command(ws.path,['push','-u','origin',sha ? sha+':refs/heads/'+branch:branch]);
     const { stdout } = await exec('gh',['pr','create','--head',branch,'--title',title,'--body',body,...(draft ? ['--draft'] : [])],{cwd:ws.path,timeout:120000});
     return { url:stdout.trim() };
   }

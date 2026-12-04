@@ -13,7 +13,11 @@ const commands = { claude_cli:'claude',agy_cli:'agy',gemini_cli:'gemini',deepsee
 export class CliAdapter implements AgentAdapter {
   readonly kind: Kind;
   #command: string;
-  constructor(kind: Kind,command = commands[kind]) { this.kind=kind; this.#command=command; }
+  #args:string[]|undefined;
+  #patterns:RegExp[];
+  constructor(kind:Kind,command=commands[kind],args?:string[],patterns?:string[]) {
+    this.kind=kind;this.#command=command;this.#args=args;this.#patterns=patterns?.map(pattern=>new RegExp(pattern,'i')) ?? [cliExhaustion];
+  }
 
   async available() {
     try {
@@ -42,6 +46,11 @@ export class CliAdapter implements AgentAdapter {
       case 'deepseek_cli':
         args=['--profile','headless','--json','--permission-mode',read ? 'read-only' : 'workspace-write','--approval-policy','never',...(req.resumeRef ? ['--session-id',req.resumeRef] : []),'-']; break;
     }
+    if(this.#args) {
+      const values:Record<string,string>={model:req.model,prompt,cwd:req.cwd,effort:req.reasoningEffort ?? '',mcpConfig:req.mcpConfigPath ?? '',
+        resumeRef:req.resumeRef ?? '',permissionMode:read ? 'read-only':'workspace-write'};
+      args=this.#args.map(arg=>arg.replace(/\{([A-Za-z]+)\}/g,(match,key:string)=>values[key] ?? match));
+    }
     if (signal.aborted) return { status:'interrupted',finalText:'' };
     const child = spawn(this.#command,args,{ cwd:req.cwd,env:{...process.env,...req.account?.env,...req.env,NO_COLOR:'1'},detached:true });
     if(child.pid)req.onProcess?.(child.pid);
@@ -54,7 +63,7 @@ export class CliAdapter implements AgentAdapter {
       kill=setTimeout(() => send('SIGKILL'),14500);
     };
     const detect = (line: string) => {
-      if (!exhausted && cliExhaustion.test(line)) {
+      if (!exhausted && this.#patterns.some(pattern=>pattern.test(line))) {
         exhausted=true;
         const duration = /(?:resets?|try again) in (\d+)\s*(minute|hour)/i.exec(line);
         sink.exhaustion('cli_limit_message',duration ? Date.now()+Number(duration[1])*(duration[2]?.toLowerCase()==='hour' ? 3600000 : 60000) : undefined);

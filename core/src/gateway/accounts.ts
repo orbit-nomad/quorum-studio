@@ -107,7 +107,7 @@ export class Accounts {
     }).sort((a,b) => a.priority-b.priority);
   }
 
-  async resolve(account: Account, model: string): Promise<ResolvedAccount> {
+  async resolve(account: Account, model: string,resolveAlias=true): Promise<ResolvedAccount> {
     const cached=this.#secretCache.get(account.id);
     let secret=account.hasSecret && cached && cached.expires>Date.now() ? cached.value:undefined;
     if(account.hasSecret && secret===undefined){
@@ -123,7 +123,7 @@ export class Accounts {
       const key = { codex:'CODEX_HOME',claude:'CLAUDE_CONFIG_DIR',gemini:'GEMINI_CLI_HOME',agy:'HOME',deepseek:'DSH_HOME' }[account.cliTool];
       env[key] = root;
     }
-    return { account,upstreamModel:account.modelAliases[model] ?? model,env,...(secret === undefined ? {} : { secret }) };
+    return { account,upstreamModel:resolveAlias ? account.modelAliases[model] ?? model:model,env,...(secret === undefined ? {} : { secret }) };
   }
 
   setHealth(accountId: string, health: Account['health'], resetAt?: number): void {

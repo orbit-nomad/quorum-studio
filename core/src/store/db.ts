@@ -96,11 +96,15 @@ export function openDatabase(path: string): DatabaseSync {
 }
 
 export function transaction<T>(db: DatabaseSync, work: () => T): T {
-  if (db.isTransaction) return work();
+  const checked=()=>{
+    const result=work();
+    if(result instanceof Promise)throw new TypeError('SQLite transactions must be synchronous');
+    return result;
+  };
+  if (db.isTransaction) return checked();
   db.exec('BEGIN IMMEDIATE');
   try {
-    const result = work();
-    if (result instanceof Promise) throw new TypeError('SQLite transactions must be synchronous');
+    const result = checked();
     db.exec('COMMIT');
     return result;
   } catch (error) {

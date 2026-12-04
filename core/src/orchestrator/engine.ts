@@ -9,7 +9,7 @@ import type { Accounts, ResolvedAccount } from '../gateway/accounts.ts';
 import { redact } from '../gateway/accounts.ts';
 import type { Quotas } from '../gateway/quota.ts';
 import type { Adapters, AgentEventSink, AgentRunRequest, AgentRunResult } from '../agents/adapter.ts';
-import type { Approvals, RunTokens } from '../tools/invoke.ts';
+import type { Approvals, RunBinding, RunTokens } from '../tools/invoke.ts';
 import { decision } from '../tools/invoke.ts';
 import type { WorkspaceLocks } from '../workspace/lock.ts';
 import { checkpointFrom } from '../workspace/git.ts';
@@ -56,7 +56,8 @@ interface Step extends LoopStep { kind: ArtifactKind }
 type Transform = (body:unknown,checks:VerifyResult[],checkpoint?:Checkpoint)=>unknown;
 type AgentTurn = { result: AgentRunResult; usage: UsageTotals; exhaustion?: Exhaustion };
 type NodeOptions = { iteration?: number; role?: NonNullable<NodeRunSummary['role']>; maxIterations?: number; nodeId?: string; attempt?: number };
-type Services = { repo:Repo; git:GitManager; locks:WorkspaceLocks; accounts:Accounts; quotas:Quotas; adapters:Adapters; approvals:Approvals; tokens:RunTokens; home:string; url:()=>string };
+type Pricing={input:number;output:number;cachedInput?:number|undefined;reasoning?:number|undefined};
+type Services = { repo:Repo; git:GitManager; locks:WorkspaceLocks; accounts:Accounts; quotas:Quotas; adapters:Adapters; approvals:Approvals; tokens:RunTokens; home:string; url:()=>string; probeQuota?:(accountId:string)=>Promise<boolean>;contextBudgetTokens?:Record<string,number>;pricing?:Record<string,Pricing> };
 
 function sum(a: UsageTotals,b: UsageTotals): UsageTotals {
   return {inputTokens:a.inputTokens+b.inputTokens,outputTokens:a.outputTokens+b.outputTokens,cachedInputTokens:a.cachedInputTokens+b.cachedInputTokens,reasoningTokens:a.reasoningTokens+b.reasoningTokens,
@@ -94,9 +95,10 @@ export async function shell(command: string,cwd: string,signal: AbortSignal,env:
 
 export class Engine {
   #s: Services;
-  #running = new Map<string,{ controller:AbortController; done:Promise<void>; quota?:{account:Account;resetAt:number} }>();
+  #running = new Map<string,{ controller:AbortController; done:Promise<void> }>();
   #turns = new Map<string,{ controller:AbortController; done:Promise<AgentTurn> }>();
   #scheduling = false;
+  #toolWaiting=new Map<string,number>();
   #closing = false;
   #lifecycle = new AbortController();
   constructor(services: Services) { this.#s=services; }
@@ -187,6 +189,26 @@ export class Engine {
       const {task}=this.task(key);
       if (from!==to || pauseReason) this.repo.appendEvent('task.state','task:'+key,{taskId:key,from,to,...(pauseReason ? {pauseReason} : {}),task});
       return task;
+    });
+  }
+
+  toolApproval(binding:RunBinding,waiting:boolean):void {
+    const count=this.#toolWaiting.get(binding.nodeRunId) ?? 0;
+    const next=Math.max(0,count+(waiting ? 1:-1));
+    if(next)this.#toolWaiting.set(binding.nodeRunId,next);
+    else this.#toolWaiting.delete(binding.nodeRunId);
+    if(Boolean(count)===Boolean(next))return;
+    const from=waiting ? 'running':'waiting_approval',to=waiting ? 'waiting_approval':'running';
+    this.repo.transaction(()=>{
+      if(binding.sessionId)this.repo.run('UPDATE sessions SET state=? WHERE id=? AND state=?',to,binding.sessionId,from);
+      const row=this.repo.get('SELECT * FROM node_runs WHERE id=? AND state=?',binding.nodeRunId,from);
+      if(!row)return;
+      const run=nodeRow(row);
+      const task=this.#task(run.taskId);
+      if(!active.has(task.state as TaskState))return;
+      this.#node(run,to);
+      if(waiting && task.state==='running' && !this.#latest(run.taskId).some(item=>item.nodeId!==run.nodeId&&(item.state==='running'||item.state==='ready')))this.#transition(run.taskId,'waiting_approval');
+      if(!waiting && task.state==='waiting_approval')this.#transition(run.taskId,'running');
     });
   }
 
@@ -558,7 +580,7 @@ export class Engine {
         if (account) attempted.add(account.id);
         run.agentId=profile.id; run.model=profile.model;
         if (account) run.accountId=account.id; else delete run.accountId;
-        const resolved=account ? await this.#s.accounts.resolve(account,profile.model) : undefined;
+        const resolved=account ? await this.#s.accounts.resolve(account,profile.model,false) : undefined;
         session=this.#createSession(profile,adapter.kind,access,String(node.title ?? node.id),ws.id,key,node.id,account?.id);
         run.sessionId=session.id;
         this.#node(run,'running','account_selected');
@@ -634,6 +656,11 @@ export class Engine {
       return this.#artifact({...run,nodeId:run.role ? node.id+'.'+run.role : run.nodeId},step.kind,body,false);
     } finally {
       try {
+        if (release && before && !after) {
+          await this.#enforceProtected(ws,before).catch(error=>{
+            if(!signal.aborted)throw error;
+          });
+        }
         if (release && signal.aborted) {
           const reason: CheckpointReason=this.#task(key).pause_reason==='quota_exhausted' ? 'quota_pause':'manual';
           run.checkpointId=(await this.#s.git.checkpoint(ws,reason,'Interrupted '+node.id,{taskId:key,nodeRunId:run.runId})).id;
@@ -645,19 +672,18 @@ export class Engine {
 
   async #enforceProtected(ws: Workspace,before: Checkpoint): Promise<void> {
     const diff=await this.#s.git.diff(ws,before.id);
-    const protectedFiles=diff.files.filter(file=>ws.policy.protectedPaths.some(pattern=>matchesGlob(file.path,pattern)));
+    const matches=(path:string)=>ws.policy.protectedPaths.some(pattern=>matchesGlob(path,pattern));
+    const protectedFiles=diff.files.filter(file=>matches(file.path)||file.oldPath&&matches(file.oldPath));
     if (!protectedFiles.length) return;
-    for (const file of protectedFiles) {
-      const tracked=(await this.#s.git.command(ws.path,['ls-tree',before.sha,'--',':(literal)'+file.path])).trim();
-      if (tracked) await this.#s.git.command(ws.path,['restore','--source='+before.sha,'--worktree','--',':(literal)'+file.path]);
-      else await rm(join(ws.path,file.path),{force:true});
-    }
+    const affected=[...new Set(protectedFiles.flatMap(file=>file.oldPath ? [file.oldPath,file.path]:[file.path]))];
+    await this.#s.git.restorePaths(ws,before,affected);
     throw new RunError('E_POLICY_DENIED','Agent changed a protected path');
   }
 
   #preempt(account: Account,threshold: number): boolean {
-    const quota=this.#s.quotas.snapshot(this.#s.accounts.get(account.id));
-    return quota.exhausted || (account.cooldownUntil ?? 0)>Date.now() || quota.windows.some(window=>window.window!=='rpm' && window.window!=='tpm' && window.usedPercent>=threshold);
+    const current=this.#s.accounts.all().find(item=>item.id===account.id) ?? account;
+    const quota=this.#s.quotas.snapshot(current);
+    return quota.exhausted || (current.cooldownUntil ?? 0)>Date.now() || quota.windows.some(window=>window.window!=='rpm' && window.window!=='tpm' && window.usedPercent>=threshold);
   }
 
   #ambient(profile: AgentProfile): Account {
@@ -677,9 +703,9 @@ export class Engine {
   async #quotaPause(ex: Execution,run: NodeRunSummary,account: Account,exhaustion: Exhaustion,model: string) {
     const ids=ex.spec.definition.policy.pauseOnQuotaExhausted && ex.spec.definition.policy.pauseScope==='global' ? [...this.#running.keys()] : [run.taskId];
     const resetAt=exhaustion.resetAt ?? Date.now()+3600000;
+    this.#s.accounts.setHealth(account.id,'exhausted',resetAt);
     for (const key of ids) {
       const current=this.#running.get(key);
-      if (current) current.quota={account,resetAt};
       this.#transition(key,'paused','quota_exhausted');
       this.repo.run('UPDATE tasks SET quota_resume_at=?,quota_account_id=? WHERE id=?',resetAt,account.id,key);
       current?.controller.abort('quota_exhausted');
@@ -690,9 +716,32 @@ export class Engine {
     };
     const pending=ids.flatMap(key=>this.#running.get(key)?.done ?? []);
     void Promise.allSettled(pending).then(collect);
-    void this.#s.approvals.ask({kind:'quota_resume',risk:'medium',title:('Quota exhausted: '+account.label).slice(0,60),summary:'Paused '+ids.length+' task(s).',files:[],provenance:'quorum',allowAlways:false,allowGrantIterations:false,taskId:run.taskId},this.#lifecycle.signal,Math.min(3600,Math.max(1,Math.ceil((resetAt-Date.now())/1000)))).then(({approval})=>{
-      if (approval.state==='allowed') for (const key of ids) void this.resume(key,{}).catch(()=>{});
-    }).catch(()=>{});
+    const approvalController=new AbortController();
+    const signal=AbortSignal.any([this.#lifecycle.signal,approvalController.signal]);
+    const requestDecision=async()=>{
+      while (!signal.aborted) {
+        const pending=ids.filter(key=>this.#task(key).pause_reason==='quota_exhausted');
+        if (!pending.length) return;
+        const {approval}=await this.#s.approvals.ask({kind:'quota_resume',risk:'medium',
+          title:('Quota exhausted: '+account.label).slice(0,60),summary:'Paused '+pending.length+' task(s).',files:[],provenance:'quorum',
+          allowAlways:false,allowGrantIterations:false,taskId:run.taskId},signal,86400);
+        if (approval.state!=='allowed') return;
+        const resuming=await Promise.allSettled(pending.map(key=>this.resume(key,{})));
+        if (!resuming.some(item=>item.status==='rejected' && item.reason instanceof ApiError && item.reason.code==='quota_exhausted')) return;
+      }
+    };
+    void requestDecision().catch(()=>{});
+    if(exhaustion.resetAt!==undefined && this.#s.probeQuota) {
+      const automatic=ids.filter(key=>this.#spec(this.#task(key)).definition.policy.autoResumeOnReset);
+      if (automatic.length) {
+        const delay=Math.max(0,Math.min(2147483647,exhaustion.resetAt+60000-Date.now()));
+        void sleep(delay,undefined,{signal,ref:false}).then(async()=>{
+          if (!await this.#s.probeQuota?.(account.id) || signal.aborted) return;
+          const results=await Promise.allSettled(automatic.map(key=>this.resume(key,{})));
+          if (results.every(item=>item.status==='fulfilled') && automatic.length===ids.length) approvalController.abort();
+        }).catch(()=>{});
+      }
+    }
   }
 
   async #loop(ex: Execution,node: Extract<WorkflowNode,{kind:'loop'}>,run: NodeRunSummary,ws: Workspace): Promise<Artifact> {
@@ -841,7 +890,7 @@ export class Engine {
     if (session.accountId) {
       const saved=this.#s.accounts.get(session.accountId);
       if (this.#preempt(saved,98)) throw new ApiError(429,'quota_exhausted','Session account quota exhausted',{accountId:saved.id,...(saved.cooldownUntil ? {resetAt:saved.cooldownUntil} : {})});
-      account=await this.#s.accounts.resolve(saved,session.model);
+      account=await this.#s.accounts.resolve(saved,session.model,false);
     }
     if (this.#turns.has(key) || this.session(key).session.state==='closed') throw new ApiError(409,'conflict','Session is busy or closed');
     this.repo.run("UPDATE sessions SET state='running' WHERE id=?",key);
@@ -892,7 +941,11 @@ export class Engine {
     const origin=session.adapter==='chatgpt_bridge' ? 'chatgpt_bridge':'agent';
     const scope={sessionId:session.id,...(session.taskId ? {taskId:session.taskId} : {}),...(session.nodeId ? {nodeId:session.nodeId} : {})};
     const native=this.repo.get('SELECT native_ref FROM sessions WHERE id=?',session.id)?.native_ref;
-    const history=!native && options.resume ? this.repo.messages(session.id,0,2000).filter(message=>!(options.stored && message.seq===this.session(session.id).lastSeq)).slice(-12) : [];
+    const past=!native && options.resume ? this.repo.messageHistory(session.id,options.stored ? this.session(session.id).lastSeq : Number.MAX_SAFE_INTEGER) : [];
+    const history=past.map(message=>({role:message.role,parts:message.parts.map(part=>part.type==='tool_call' ? '[tool '+part.name+']':
+      part.type==='tool_result' ? '[tool '+part.callId+' → '+(part.ok ? 'ok':'err')+']':part.type==='text' ? part.text:'').filter(Boolean)}));
+    const contextBudget=4*(this.#s.contextBudgetTokens?.[profile.model] ?? 120000);
+    while(history.length>13&&Buffer.byteLength(canonical(history))>contextBudget)history.splice(1,1);
     if (!options.stored) this.#user(session.id,prompt);
     this.repo.run("UPDATE sessions SET state='running' WHERE id=?",session.id);
     const runDir=join(this.#s.home,'run',options.runId);
@@ -914,7 +967,7 @@ export class Engine {
       };
       await writeFile(mcpConfigPath,encode({mcpServers:{quorum:{command:process.execPath,args:[mcpPath,'--stdio'],env:{QUORUM_URL:this.#s.url(),QUORUM_TOKEN:token}}}}),{mode:0o600});
       const req: AgentRunRequest={runId:options.runId,sessionId:session.id,profile,model:profile.model,cwd,access:session.mount,systemPrompt:system,
-        userPrompt:history.length ? 'Conversation context:\n'+canonical(history).slice(-480000)+'\n\n'+prompt : prompt,timeoutMs,env,
+        userPrompt:history.length ? 'Conversation context:\n'+canonical(history)+'\n\n'+prompt : prompt,timeoutMs,env,
         onProcess:pid=>{
           const start=processIdentity(pid);
           if(start===undefined)return;
@@ -955,6 +1008,12 @@ export class Engine {
         nativeRef:ref=>{this.repo.run('UPDATE sessions SET native_ref=? WHERE id=?',ref,session.id);},
       };
       let result=await adapter.run(req,sink,signal);
+      const prices=this.#s.pricing?.[profile.model];
+      if(hasUsage&&prices&&usage.costUsd===undefined) {
+        const cached=Math.min(usage.cachedInputTokens,usage.inputTokens),reasoning=Math.min(usage.reasoningTokens,usage.outputTokens);
+        usage.costUsd=((usage.inputTokens-cached)*prices.input+cached*(prices.cachedInput ?? prices.input)+
+          (usage.outputTokens-reasoning)*prices.output+reasoning*(prices.reasoning ?? prices.output))/1000000;
+      }
       if (timeout.aborted && !exhaustion) result={status:'failed',finalText:result.finalText,errorCode:'E_TIMEOUT'};
       if (result.finalText && !parts.some(part=>part.type==='text')) parts.push({type:'text',text:result.finalText});
       this.repo.transaction(()=>{
@@ -1007,7 +1066,12 @@ export class Engine {
   async resume(key: string,request: ResumeTaskRequest): Promise<TaskSummary> {
     const row=this.#task(key);
     if (row.state!=='paused' && row.state!=='queued') throw new ApiError(409,'conflict','Task is not paused or queued');
-    if (row.pause_reason==='quota_exhausted' && Number(row.quota_resume_at ?? 0)>Date.now()) throw new ApiError(429,'quota_exhausted','Account quota remains exhausted',{resetAt:Number(row.quota_resume_at),accountId:String(row.quota_account_id)});
+    if (row.pause_reason==='quota_exhausted') {
+      const accountId=String(row.quota_account_id), resetAt=Number(row.quota_resume_at ?? 0);
+      const account=this.#s.accounts.all().find(item=>item.id===accountId);
+      if (resetAt>Date.now() || account && this.#preempt(account,this.#spec(row).definition.policy.quotaPreemptPercent)) throw new ApiError(429,
+        'quota_exhausted','Account quota remains exhausted',{accountId,...(resetAt ? {resetAt} : {})});
+    }
     if (row.pause_reason==='loop_exhausted' || row.pause_reason==='loop_stagnation' || request.grantIterations) throw new ApiError(409,'conflict','Resolve the loop approval to resume');
     await this.#running.get(key)?.done;
     if (request.fromCheckpointId) await this.rollback(key,request.fromCheckpointId);
@@ -1079,8 +1143,7 @@ export class Engine {
     const lane=lanes[0]!, tip=this.checkpoints(key).filter(item=>item.workspaceId===lane.id).at(-1);
     if (!tip) throw new ApiError(409,'conflict','Task has no checkpoint');
     if (this.#spec(row).definition.policy.requireApprovalFor.includes('git_push')) await this.#operationApproval(key,parent,'command','Push task branch',signal);
-    await this.#s.git.command(parent.path,['update-ref','refs/heads/'+lane.branch,tip.sha]);
-    return this.#s.git.pullRequest(parent,lane.branch!,options.title ?? String(row.title),options.body ?? '',options.draft ?? false);
+    return this.#s.git.pullRequest(parent,lane.branch!,options.title ?? String(row.title),options.body ?? '',options.draft ?? false,tip.sha);
   }
 
   recover(): void {

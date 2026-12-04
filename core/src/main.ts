@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath,pathToFileURL } from 'node:url';
-import { resolve,join } from 'node:path';
+import { resolve,join,delimiter } from 'node:path';
 import { promisify } from 'node:util';
 import type { Server } from 'node:http';
 import { loadConfig,defaultHome,syncSettings,writeConfig } from './config.ts';
@@ -52,14 +52,17 @@ async function localToken(home:string) {
   return saved;
 }
 
-function adapterSet(repo:Repo,bridgeEnabled:boolean,overrides?:Adapters) {
+function adapterSet(repo:Repo,config:Config,overrides?:Adapters) {
   const adapters=overrides ?? new Adapters();
-  const codex=new CodexAdapter();
-  const bridge=new BridgeAdapter(repo,bridgeEnabled);
+  const codex=new CodexAdapter(config.adapters.codex_app_server?.command,config.adapters.codex_app_server?.args);
+  const bridge=new BridgeAdapter(repo,config.bridge.enabled);
   if(!overrides) {
     adapters.register(codex);adapters.register(bridge);
-    for(const kind of ['claude_cli','agy_cli','gemini_cli','deepseek_cli'] as const)adapters.register(new CliAdapter(kind));
-    for(const kind of ['openai_api','anthropic_api','gemini_api'] as const)adapters.register(new HttpAdapter(kind));
+    for(const kind of ['claude_cli','agy_cli','gemini_cli','deepseek_cli'] as const){
+      const override=config.adapters[kind];
+      adapters.register(new CliAdapter(kind,override?.command,override?.args,override?.exhaustionPatterns));
+    }
+    for(const kind of ['openai_api','anthropic_api','gemini_api'] as const)adapters.register(new HttpAdapter(kind,config.preferResponsesApi));
   }
   return {adapters,codex,bridge};
 }
@@ -76,12 +79,12 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
   if(config.bridge.enabled && !bridgeToken) {
     bridgeToken=randomBytes(32).toString('base64url');
     await secrets.set('studio.quorum.bridge','token',bridgeToken);
-    await secrets.set('studio.quorum.bridge','path',randomBytes(32).toString('base64url'));
   }
+  if(config.bridge.enabled && !await secrets.get('studio.quorum.bridge','path'))await secrets.set('studio.quorum.bridge','path',randomBytes(32).toString('base64url'));
   const repo=new Repo(openDatabase(join(home,'quorum.db')));
   const git=new GitManager(repo,home),locks=new WorkspaceLocks(repo),terminals=new Terminals(repo),approvals=new Approvals(repo);
   const accounts=new Accounts(repo,secrets,home),quotas=new Quotas(repo),tokens=new RunTokens(),research=new Research(repo,git,secrets,home);
-  const {adapters,codex,bridge}=adapterSet(repo,config.bridge.enabled,options.adapters);
+  const {adapters,codex,bridge}=adapterSet(repo,config,options.adapters);
   const loopbackPort=options.loopbackPort ?? config.server.loopbackPort;
   let port=loopbackPort;
   let settings=syncSettings(config);
@@ -92,9 +95,10 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
   const bonjour=new Bonjour();
   const hub=new EventHub(repo,identity.daemonId);
   const unavailable=new Set<string>();
+  let ready=false;
   const capabilities=new Set<Capability>(['worktree','relay']);
   const lifecycle=new AbortController();
-  const engine=new Engine({repo,git,locks,accounts,quotas,adapters,approvals,tokens,home,url:()=>'http://127.0.0.1:'+port});
+  const engine=new Engine({repo,git,locks,accounts,quotas,adapters,approvals,tokens,home,url:()=>'http://127.0.0.1:'+port,probeQuota:key=>probe(key),contextBudgetTokens:config.contextBudgetTokens,pricing:config.pricing});
   const virtual=new Map<string,ReturnType<EventHub['open']>>();
   const disconnect=(deviceId:string)=>{virtual.get(deviceId)?.disconnect();virtual.delete(deviceId);};
   const relay:RelayClient=new RelayClient(identity,()=>pairing.relayDevices(),{
@@ -131,7 +135,7 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
     ...(settings.relayEnabled ? {relayRoomId:relay.roomId} : {})}),config.sync.allowManualFull ?? false,ids=>{
     hub.revoke(ids);for(const key of ids)disconnect(key);relay.refresh();
   });
-  const health=():Health=>({status:unavailable.size ? 'degraded':'ok',protocolVersion:1,version:manifest.version,daemonId:identity.daemonId,daemonName:settings.daemonName,
+  const health=():Health=>({status:!ready ? 'starting':unavailable.size ? 'degraded':'ok',protocolVersion:1,version:manifest.version,daemonId:identity.daemonId,daemonName:settings.daemonName,
     startedAt,uptimeMs:Date.now()-startedAt,capabilities:[...capabilities,...(terminals.supportsPty ? ['pty' as const] : [])].sort(),degradedReasons:[...unavailable].sort()});
   const status=():SyncStatus=>({daemonId:identity.daemonId,daemonName:settings.daemonName,certFingerprint:tls?.certFingerprint ?? '',
     identityPublicKey:identity.publicKey,agreementPublicKey:identity.agreementKey,settings,lan:{advertising:bonjour.advertising,port:config.server.remotePort,addresses:settings.lanEnabled ? localAddresses():[]},
@@ -187,8 +191,9 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
       }
       case 'quorum_request_approval':{
         const {title,summary,detail,risk,timeoutSec}=toolInputs.quorum_request_approval.parse(args);
+        if(caller.binding)engine.toolApproval(caller.binding,true);
         const {approval}=await approvals.ask({kind:'tool_call',title,summary,...(detail===undefined ? {} : {detail}),risk,files:[],provenance:request.provenance,tool:request.tool,allowAlways:false,allowGrantIterations:false,
-          ...(taskId ? {taskId} : {}),...(workspace ? {workspaceId:workspace.id} : {})},signal,timeoutSec);
+          ...(taskId ? {taskId} : {}),...(workspace ? {workspaceId:workspace.id} : {})},signal,timeoutSec).finally(()=>{if(caller.binding)engine.toolApproval(caller.binding,false);});
         return asJson({approvalId:approval.id,decision:approval.state==='expired' ? 'expired' : decision(approval),...(approval.note ? {note:approval.note} : {})});
       }
       case 'quorum_run_codex':{
@@ -223,7 +228,7 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
       case 'quorum_bridge_reply':bridge.reply(toolInputs.quorum_bridge_reply.parse(args));return {accepted:true};
     }
   };
-  const tools=new Tools(repo,approvals,key=>engine.workspace(key),execute);
+  const tools=new Tools(repo,approvals,key=>engine.workspace(key),execute,(binding,active)=>engine.toolApproval(binding,active));
   const probe=async(accountId:string)=>{
     const account=accounts.get(accountId);
     const resolved=await accounts.resolve(account,account.models[0] ?? '');
@@ -255,15 +260,18 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
       if(binding)return {id:'mcp:'+binding.nodeRunId,name:'Run tool client',scope:'mcp',binding};
     }
     return pairing.authenticate(candidate);
-  });
+  },()=>ready);
   const server=listener(router,'loopback');
   hub.attach(server,router,'loopback');
   let timer:NodeJS.Timeout|undefined;
   const close=async()=>{
     if(lifecycle.signal.aborted)return;
-    lifecycle.abort();clearInterval(timer);
-    hub.close();relay.close();bonjour.close();terminals.close();
-    await Promise.allSettled([stopListener(server),...(remote ? [stopListener(remote)] : []),engine?.close(),research.close()]);
+    lifecycle.abort();ready=false;clearInterval(timer);
+    await syncMutation.catch(()=>{});
+    const sockets=Promise.allSettled([stopListener(server),...(remote ? [stopListener(remote)] : [])]);
+    await Promise.allSettled([engine.close(),research.close()]);
+    terminals.close();bonjour.close();hub.close();relay.close();
+    await sockets;
     repo.db.close();
   };
   try{
@@ -278,6 +286,7 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
     loadTemplates(repo,workflowDir,accounts.profiles(),false);
     await applySync(settings,false);
     engine.recover();
+    ready=true;
     if(config.bridge.enabled)capabilities.add('bridge');
     if(process.platform==='darwin')capabilities.add('bonjour');
     for(const [name,flag] of [['git','--version'],['gh','--version'],['ssh','-V'],['tailscale','version']] as const) {
@@ -300,10 +309,16 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
 async function doctor(home:string){
   const config=await loadConfig(home);
   const repo=new Repo(openDatabase(':memory:'));
-  const {adapters}=adapterSet(repo,config.bridge.enabled);
-  const result=await Promise.all(adapters.kinds().map(async kind=>({kind,...await adapters.available(kind)})));
+  const {adapters}=adapterSet(repo,config);
+  const paths=(process.env.PATH ?? '').split(delimiter);
+  const check=async(binary:string)=>({
+    kind:binary,ok:(await Promise.all(paths.map(path=>fs.access(join(path,binary),1).then(()=>true,()=>false)))).some(Boolean),
+  });
+  const result=await Promise.all([...adapters.kinds().map(async kind=>({kind,...await adapters.available(kind)})),...['git','gh','ssh','security','dns-sd','tailscale'].map(check)]);
+  const pty=new Terminals(repo).supportsPty;
   repo.db.close();
-  console.log(JSON.stringify({node:process.version,home,adapters:result},null,2));
+  console.log('Quorum home: '+home);
+  console.table([{kind:'node',ok:true,version:process.version},...result,{kind:'node-pty',ok:pty}]);
 }
 
 async function main(){
@@ -313,8 +328,13 @@ async function main(){
   if(command==='serve'){
     const daemon=await startDaemon();
     console.log('quorumd listening on '+daemon.url);
-    const stop=()=>{void daemon.close().catch(error=>{console.error(error.message);process.exitCode=1;});};
-    process.once('SIGINT',stop);process.once('SIGTERM',stop);return;
+    let stopping=false;
+    const stop=()=>{
+      if(stopping)process.exit(1);
+      stopping=true;
+      void daemon.close().catch(error=>{console.error(error.message);process.exitCode=1;});
+    };
+    process.on('SIGINT',stop);process.on('SIGTERM',stop);return;
   }
   const flag=(name:string)=>{const index=args.indexOf(name);return index<0 ? undefined:args[index+1];};
   if(command==='relay'){

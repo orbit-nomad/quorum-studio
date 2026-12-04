@@ -11,8 +11,10 @@ export interface SecretStore {
 const quoted=(argument:string)=>'"'+argument.replaceAll('\\','\\\\').replaceAll('"','\\"')+'"';
 
 export class Keychain implements SecretStore {
+  #path:string|undefined;
+  constructor(path?:string){this.#path=path;}
   async #run(args: string[]): Promise<string | undefined> {
-    try { return (await run('/usr/bin/security',args,{timeout:3000,maxBuffer:65536})).stdout.trim(); }
+    try { return (await run('/usr/bin/security',[...args,...(this.#path ? [this.#path] : [])],{timeout:3000,maxBuffer:65536})).stdout.trim(); }
     catch (error) {
       if ((error as {code?:unknown}).code === 44) return undefined;
       throw new Error('Keychain operation failed');
@@ -33,7 +35,7 @@ export class Keychain implements SecretStore {
         else reject(new Error('Keychain operation failed'));
       });
     });
-    child.stdin.end('add-generic-password -U -s '+quoted(service)+' -a '+quoted(account)+' -X '+Buffer.from(value).toString('hex')+'\n');
+    child.stdin.end('add-generic-password -U -s '+quoted(service)+' -a '+quoted(account)+' -X '+Buffer.from(value).toString('hex')+(this.#path ? ' '+quoted(this.#path):'')+'\n');
     await completion;
     if (await this.get(service,account)!==value.trim()) throw new Error('Keychain write could not be verified');
   }

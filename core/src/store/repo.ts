@@ -102,11 +102,22 @@ export class Repo {
     });
   }
 
-  messages(session: string, after: number, limit: number): Message[] {
-    return this.all('SELECT * FROM messages WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?',session,after,limit).map(row => ({
-      id: String(row.id), sessionId: session, seq: Number(row.seq), role: row.role as Message['role'], provenance: row.provenance as Message['provenance'],
-      parts: decode(row.parts_json), ...(row.usage_json ? { usage: decode<UsageTotals>(row.usage_json) } : {}), createdAt: Number(row.created_at),
-    }));
+  #message(row:Row,session:string):Message {
+    return {
+      id:String(row.id),sessionId:session,seq:Number(row.seq),role:row.role as Message['role'],provenance:row.provenance as Message['provenance'],
+      parts:decode(row.parts_json),...(row.usage_json ? {usage:decode<UsageTotals>(row.usage_json)} : {}),createdAt:Number(row.created_at),
+    };
+  }
+
+  messages(session:string,after:number,limit:number):Message[] {
+    return this.all('SELECT * FROM messages WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?',session,after,limit).map(row=>this.#message(row,session));
+  }
+
+  messageHistory(session:string,before:number):Message[] {
+    const recent=this.all('SELECT * FROM messages WHERE session_id=? AND seq<? ORDER BY seq DESC LIMIT 120',session,before).reverse();
+    const first=this.get("SELECT * FROM messages WHERE session_id=? AND seq<? AND role='user' ORDER BY seq LIMIT 1",session,before);
+    if(first && !recent.some(row=>row.id===first.id))recent.unshift(first);
+    return recent.map(row=>this.#message(row,session));
   }
 
   writeApproval(approval: Approval, key?: string): void {

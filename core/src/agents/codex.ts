@@ -33,9 +33,10 @@ export function codexWindows(raw: GetAccountRateLimitsResponse | RateLimitSnapsh
 export class CodexAdapter implements AgentAdapter {
   readonly kind = 'codex_app_server';
   #command: string;
+  #args:string[];
   #turns = new Map<string,(text: string) => Promise<void>>();
 
-  constructor(command = 'codex') { this.#command=command; }
+  constructor(command='codex',args:string[] = []) { this.#command=command;this.#args=args; }
   async available() {
     try {
       const {stdout} = await promisify(execFile)(this.#command,['--version'],{timeout:5000});
@@ -50,7 +51,7 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async #connect(cwd: string,env: NodeJS.ProcessEnv,overrides: string[], handle: (event: any, send: (event: object) => void) => void,log?:(text:string)=>void) {
-    const child = spawn(this.#command,['app-server',...overrides],{cwd,env,detached:true});
+    const child = spawn(this.#command,['app-server',...this.#args,...overrides],{cwd,env,detached:true});
     const lines = createInterface({input:child.stdout});
     const pending = new Map<number,{ resolve: (value:any) => void; reject: (reason:unknown) => void }>();
     let sequence=0, stopped=false;
@@ -104,18 +105,22 @@ export class CodexAdapter implements AgentAdapter {
 
   async run(req: AgentRunRequest,sink: AgentEventSink,signal: AbortSignal): Promise<AgentRunResult> {
     const overrides: string[] = [];
+    const env={...process.env,...req.account?.env,...req.env};
     if (req.mcpConfigPath) {
       const { mcpServers:{quorum} }=JSON.parse(await readFile(req.mcpConfigPath,'utf8')) as {mcpServers:{quorum:{command:string;args:string[];env:Record<string,string>}}};
       for (const [key,value] of Object.entries(quorum)) {
-        if (key==='env') for (const [name,setting] of Object.entries(value as Record<string,string>)) overrides.push('-c','mcp_servers.quorum.env.'+name+'='+JSON.stringify(setting));
-        else overrides.push('-c','mcp_servers.quorum.'+key+'='+JSON.stringify(value));
+        if (key==='env') {
+          const variables=value as Record<string,string>;
+          Object.assign(env,variables);
+          overrides.push('-c','mcp_servers.quorum.env_vars='+JSON.stringify(Object.keys(variables)));
+        } else overrides.push('-c','mcp_servers.quorum.'+key+'='+JSON.stringify(value));
       }
     }
     if (signal.aborted) return { status:'interrupted',finalText:'' };
     let finalText='', threadId='',turnId='',latestUsage:UsageTotals|undefined;
     let terminal: (status:string) => void = () => {};
     const completed=new Promise<string>(resolve => { terminal=resolve; });
-    const rpc=await this.#connect(req.cwd,{...process.env,...req.account?.env,...req.env},overrides,(event,send) => {
+    const rpc=await this.#connect(req.cwd,env,overrides,(event,send) => {
       const params=event.params ?? {};
       if (event.id !== undefined) {
         if (approvalMethods.some(method=>event.method===method)) {

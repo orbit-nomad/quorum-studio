@@ -73,7 +73,7 @@ export class Approvals {
     const resolved=this.#repo.transaction(() => {
       const row=requireValue(this.#repo.get('SELECT body_json,idempotency_key FROM approvals WHERE id=?',approvalId),'Approval');
       const approval=decode<Approval>(row.body_json);
-      const key=caller.id+':'+request.idempotencyKey;
+      const key=caller.id+':'+request.idempotencyKey+'|'+digest(canonical(request));
       if (approval.state!=='pending') {
         if (row.idempotency_key===key && approval.decision===request.decision && approval.note===request.note) return approval;
         throw new ApiError(409,'conflict','Approval already resolved',{ approval:JSON.parse(encode(approval)) });
@@ -98,9 +98,10 @@ export class Tools {
   #approvals: Approvals;
   #workspace: (key: string) => Workspace;
   #execute: ToolExecutor;
+  #waiting:(binding:RunBinding,active:boolean)=>void;
   #pending = new Map<string,Promise<ToolInvokeResponse>>();
-  constructor(repo: Repo,approvals: Approvals,workspace: (key: string) => Workspace,execute: ToolExecutor) {
-    this.#repo=repo; this.#approvals=approvals; this.#workspace=workspace; this.#execute=execute;
+  constructor(repo: Repo,approvals: Approvals,workspace: (key: string) => Workspace,execute: ToolExecutor,waiting:(binding:RunBinding,active:boolean)=>void=()=>{}) {
+    this.#repo=repo; this.#approvals=approvals; this.#workspace=workspace; this.#execute=execute;this.#waiting=waiting;
   }
   list(caller: Caller) {
     return toolCatalog.filter(tool => caller.scope==='mcp' ? caller.binding?.tools.includes(tool.name) : caller.scope==='bridge' || !tool.name.startsWith('quorum_bridge_'));
@@ -128,7 +129,10 @@ export class Tools {
     const writes=descriptor.writes && !(input.tool==='quorum_run_codex' && input.args.mode==='read');
     const holder=workspace?.lock.holder;
     if (input.tool==='quorum_run_codex' && writes && caller.scope==='mcp' && holder?.id!==binding?.nodeRunId) throw new ApiError(403,'forbidden','Caller does not hold the write lock');
-    const rule=this.#repo.get('SELECT decision FROM policy_rules WHERE tool=? AND workspace_id IS ? AND provenance=? ORDER BY id DESC LIMIT 1',input.tool,workspaceId ?? null,provenance);
+    const agent=binding && this.#repo.get('SELECT agent_id FROM node_runs WHERE id=?',binding.nodeRunId)?.agent_id;
+    const agentId=typeof agent==='string' ? agent:undefined;
+    const rule=this.#repo.get('SELECT decision FROM policy_rules WHERE tool=? AND workspace_id IS ? AND provenance=? AND (agent_id IS NULL OR agent_id=?) ORDER BY agent_id IS NULL,id DESC LIMIT 1',
+      input.tool,workspaceId ?? null,provenance,agentId ?? null);
     let policy=rule?.decision ?? workspace?.policy.tools[input.tool] ?? (input.tool==='quorum_run_codex' && writes && (!binding || holder?.id!==binding.nodeRunId) ? 'ask' : descriptor.defaultPolicy);
     if (workspace && !workspace.policy.allowNetwork && (input.tool==='quorum_search_papers' || input.tool==='quorum_run_experiment' && input.args.runtime && typeof input.args.runtime==='object' && !Array.isArray(input.args.runtime) && input.args.runtime.kind==='ssh')) policy='deny';
     if (caller.scope==='bridge') {
@@ -154,9 +158,10 @@ export class Tools {
       let approvalId: string | undefined;
       try {
         if (policy==='ask') {
+          if(binding)this.#waiting(binding,true);
           const { approval }=await this.#approvals.ask({kind:caller.scope==='bridge' ? 'bridge_write':'tool_call',risk:caller.scope==='bridge' ? 'high':writes ? 'medium':'low',
             title:input.tool,summary:'Allow '+input.tool+'?',provenance,files:[],allowAlways:caller.scope!=='bridge',allowGrantIterations:false,
-            ...(workspaceId ? {workspaceId} : {}),...(request.context.taskId ? {taskId:request.context.taskId} : {}),...(request.context.sessionId ? {sessionId:request.context.sessionId} : {})},combined);
+            ...(agentId ? {agentId} : {}),...(workspaceId ? {workspaceId} : {}),...(request.context.taskId ? {taskId:request.context.taskId} : {}),...(request.context.sessionId ? {sessionId:request.context.sessionId} : {})},combined).finally(()=>{if(binding)this.#waiting(binding,false);});
           approvalId=approval.id;
           if (approval.state!=='allowed') throw new ApiError(403,'forbidden','Tool approval denied or expired');
         }

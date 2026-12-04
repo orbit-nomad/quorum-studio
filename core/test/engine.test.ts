@@ -1,3 +1,4 @@
+import { startDaemon } from '../src/main.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendFile,readFile,writeFile } from 'node:fs/promises';
@@ -190,4 +191,27 @@ test('REST deletion checks revision and rejects invalid apply without mutation',
   const applied=await d.json<NodeDeletionPlan>('POST',remove,{dryRun:false,rewire:'suggested',baseRevision:1});
   assert.equal(applied.applied,true);
   assert.equal(applied.revision,2);
+});
+
+test('daemon recovery clears abandoned locks and pauses previously active work',async t=>{
+  const d=await fixture(t);
+  const def=workflow('restart','single',[agent('node','none')]);
+  await d.json('POST','/workflows',{definition:def},201);
+  const task=await d.json<TaskDetail>('POST','/tasks',{...create(def.id,d.workspace.id),startImmediately:false},201);
+  const key=task.task.id;
+  d.repo.run("UPDATE tasks SET state='running',start_requested=1 WHERE id=?",key);
+  d.repo.run("UPDATE node_runs SET state='running' WHERE task_id=?",key);
+  d.repo.run("INSERT INTO locks VALUES(?,'node_run','stale',?,NULL,NULL,?)",d.workspace.id,key,Date.now());
+  await d.close();
+  const second=await startDaemon({home:d.home,secrets:d.secrets,adapters:d.adapters,config:d.config,loopbackPort:0});
+  try{
+    const resumed=second.engine.task(key);
+    assert.equal(resumed.task.state,'paused');
+    assert.equal(resumed.task.pauseReason,'daemon_restart');
+    assert.equal(resumed.nodes[0]?.state,'paused');
+    assert.deepEqual(second.locks.state(d.workspace.id),{held:false,waiters:0});
+    assert.equal(second.repo.all('SELECT * FROM locks').length,0);
+    await second.engine.resume(key,{});
+    await until(()=>second.engine.task(key).task.state,state=>state==='completed');
+  }finally{await second.close();}
 });

@@ -47,7 +47,10 @@ function allowedTools(names:ToolName[]) {
   });
 }
 
-function providerBody(kind:Kind,req:AgentRunRequest,model:string,messages:object[],tools:ReturnType<typeof allowedTools>,schema?:object):object {
+function providerBody(kind:Kind,req:AgentRunRequest,model:string,messages:object[],tools:ReturnType<typeof allowedTools>,schema?:object,responses=false):object {
+  if(responses)return {model,instructions:req.systemPrompt,input:messages,stream:true,
+    ...(tools.length ? {tools:tools.map(({name,description,schema})=>({type:'function',name,description,parameters:schema}))} : {}),
+    ...(schema ? {text:{format:{type:'json_schema',name:'quorum_artifact',schema,strict:false}}} : {})};
   if(kind==='anthropic_api')return {model,system:req.systemPrompt,messages,max_tokens:8192,stream:true,
     ...(tools.length ? {tools:tools.map(({name,description,schema})=>({name,description,input_schema:schema}))} : {}),
     ...(schema ? {output_config:{format:{type:'json_schema',schema}}} : {})};
@@ -63,7 +66,8 @@ const userMessage=(kind:Kind,text:string)=>kind==='gemini_api' ? {role:'user',pa
 
 export class HttpAdapter implements AgentAdapter {
   readonly kind:Kind;
-  constructor(kind:Kind){this.kind=kind;}
+  #preferResponses:boolean;
+  constructor(kind:Kind,preferResponses=false){this.kind=kind;this.#preferResponses=preferResponses;}
   async available(){return {ok:true};}
 
   async #request(url:string,headers:Record<string,string>,body:object,sink:AgentEventSink,signal:AbortSignal,schema:boolean):Promise<Response> {
@@ -87,7 +91,7 @@ export class HttpAdapter implements AgentAdapter {
     }
   }
 
-  async #collect(response:Response,sink:AgentEventSink):Promise<Completed> {
+  async #collect(response:Response,sink:AgentEventSink,responses=false):Promise<Completed> {
     let text='';
     const calls=new Map<number,ToolCall>(), usage:Record<string,unknown>={};
     const tool=(index:number,callId:string|undefined,name:string|undefined,args:string|undefined)=>{
@@ -103,7 +107,14 @@ export class HttpAdapter implements AgentAdapter {
     };
     for await(const event of sse(response)){
       if(event.error)throw new ProviderError('E_ADAPTER_CRASH');
-      if(this.kind==='openai_api'){
+      if(responses){
+        if(event.type==='response.failed'||event.type==='response.incomplete')throw new ProviderError('E_ADAPTER_CRASH');
+        if(event.type==='response.output_text.delta')part(event.delta);
+        if(event.type==='response.reasoning_summary_text.delta'&&typeof event.delta==='string')sink.delta('reasoning',event.delta);
+        if(event.type==='response.output_item.added'&&event.item?.type==='function_call')tool(Number(event.output_index),event.item.call_id,event.item.name,event.item.arguments);
+        if(event.type==='response.function_call_arguments.delta')tool(Number(event.output_index),undefined,undefined,event.delta);
+        if(event.type==='response.completed')Object.assign(usage,event.response?.usage);
+      }else if(this.kind==='openai_api'){
         const chunk=event.choices?.[0]?.delta ?? {};
         part(chunk.content);
         if(typeof chunk.reasoning_content==='string')sink.delta('reasoning',chunk.reasoning_content);
@@ -127,7 +138,12 @@ export class HttpAdapter implements AgentAdapter {
     return {text,calls:[...calls.values()]};
   }
 
-  #continuation(completed:Completed,results:{call:ToolCall;value:JsonValue}[]):object[] {
+  #continuation(completed:Completed,results:{call:ToolCall;value:JsonValue}[],responses=false):object[] {
+    if(responses)return [
+      ...(completed.text ? [{role:'assistant',content:completed.text}] : []),
+      ...completed.calls.map(call=>({type:'function_call',call_id:call.id,name:call.name,arguments:call.argumentsJson || '{}'})),
+      ...results.map(({call,value})=>({type:'function_call_output',call_id:call.id,output:JSON.stringify(value)})),
+    ];
     const args=(call:ToolCall)=>{try{return JSON.parse(call.argumentsJson || '{}');}catch{return {};}};
     if(this.kind==='anthropic_api')return [
       {role:'assistant',content:[...(completed.text ? [{type:'text',text:completed.text}] : []),...completed.calls.map(call=>({type:'tool_use',id:call.id,name:call.name,input:args(call)}))]},
@@ -146,6 +162,7 @@ export class HttpAdapter implements AgentAdapter {
   async run(req:AgentRunRequest,sink:AgentEventSink,signal:AbortSignal):Promise<AgentRunResult>{
     if(!req.account)return {status:'failed',finalText:'',errorCode:'E_AUTH',errorMessage:'HTTP adapter requires an account'};
     const {secret,account}=req.account,model=req.account.upstreamModel;
+    const responses=this.#preferResponses&&this.kind==='openai_api'&&account.provider==='openai';
     const endpoint=new URL(account.baseUrl ?? defaults[this.kind]);
     if(endpoint.pathname==='/')endpoint.pathname=this.kind==='gemini_api' ? '/v1beta':'/v1';
     const base=endpoint.href.replace(/\/$/,'');
@@ -153,20 +170,20 @@ export class HttpAdapter implements AgentAdapter {
     let url:string;
     if(this.kind==='anthropic_api'){Object.assign(headers,{'x-api-key':secret ?? '','anthropic-version':'2023-06-01'});url=base+'/messages';}
     else if(this.kind==='gemini_api'){headers['x-goog-api-key']=secret ?? '';url=base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse';}
-    else {headers.authorization='Bearer '+(secret ?? '');url=base+'/chat/completions';}
+    else {headers.authorization='Bearer '+(secret ?? '');url=base+(responses ? '/responses':'/chat/completions');}
     const messages:object[]=[userMessage(this.kind,req.userPrompt)];
     let tools=allowedTools(req.invokeTool ? req.tools ?? [] : []);
     let schema=tools.length ? undefined:req.outputSchema,finalText='';
     try{
       for(let round=0;round<8;round++){
         let response:Response;
-        try{response=await this.#request(url,headers,providerBody(this.kind,req,model,messages,tools,schema),sink,signal,!!schema);}
+        try{response=await this.#request(url,headers,providerBody(this.kind,req,model,messages,tools,schema,responses),sink,signal,!!schema);}
         catch(error){
           if(!(error instanceof ProviderError)||error.code!=='E_SCHEMA_UNSUPPORTED')throw error;
           schema=undefined;
-          response=await this.#request(url,headers,providerBody(this.kind,req,model,messages,tools),sink,signal,false);
+          response=await this.#request(url,headers,providerBody(this.kind,req,model,messages,tools,undefined,responses),sink,signal,false);
         }
-        const completed=await this.#collect(response,sink);
+        const completed=await this.#collect(response,sink,responses);
         finalText=completed.text;
         if(completed.calls.length){
           if(completed.calls.length>16)throw new ProviderError('E_TOOL_BUDGET');
@@ -184,7 +201,7 @@ export class HttpAdapter implements AgentAdapter {
             results.push({call,value});
             sink.delta('tool_result',JSON.stringify(value),{callId:call.id,name:call.name});
           }
-          messages.push(...this.#continuation(completed,results));
+          messages.push(...this.#continuation(completed,results,responses));
         }else if(tools.length&&req.outputSchema){
           tools=[];schema=req.outputSchema;
           messages.push(...(completed.text ? [this.kind==='gemini_api' ? {role:'model',parts:[{text:completed.text}]} : {role:'assistant',content:completed.text}] : []),

@@ -39,14 +39,15 @@ export class Router {
   #routes: {route:Route; pattern:RegExp;keys:string[]}[];
   #repo: Repo;
   #auth: (token:string,transport:Transport)=>Caller|undefined;
+  #available:()=>boolean;
   #pending=new Map<string,{hash:string;response:Promise<Response>}>();
-  constructor(routes:Route[],repo:Repo,auth:(token:string,transport:Transport)=>Caller|undefined) {
+  constructor(routes:Route[],repo:Repo,auth:(token:string,transport:Transport)=>Caller|undefined,available=()=>true) {
     this.#routes=routes.map(route=>{
       const keys:string[]=[];
       const pattern=route.pattern.replace(/:([A-Za-z]+)/g,(_,key:string)=>{keys.push(key);return key==='node' ? '([A-Za-z0-9_-]+(?:\\.(?:maker|checker|worker))?)' : '([A-Za-z0-9_-]+)';});
       return {route,keys,pattern:new RegExp('^/api/v1'+pattern+'$')};
     });
-    this.#repo=repo;this.#auth=auth;
+    this.#repo=repo;this.#auth=auth;this.#available=available;
   }
 
   authenticate(token: string|undefined,transport:Transport): Caller|undefined { return token ? this.#auth(token,transport) : undefined; }
@@ -58,6 +59,7 @@ export class Router {
       const matched=this.#routes.find(item=>item.route.method===method && item.pattern.test(url.pathname));
       if (!matched) throw new ApiError(404,'not_found','Route not found');
       const {route,pattern,keys}=matched;
+      if(!this.#available() && route.pattern!=='/health')throw new ApiError(503,'unavailable','Daemon is starting or shutting down');
       if (route.transport && route.transport!==transport) throw new ApiError(403,'forbidden','Route is unavailable over this transport');
       const auth=/^Bearer ([^\s]+)$/i.exec(headers.authorization ?? '')?.[1];
       const caller=this.authenticate(auth,transport) ?? (route.anonymous ? noCaller : undefined);
