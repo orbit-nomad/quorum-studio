@@ -8,3 +8,4 @@ apple/*.xcodeproj/
 *.db-wal
 *.db-shm
 .quorum/
+!.quorum/verify.sh

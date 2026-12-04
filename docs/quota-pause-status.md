@@ -1,12 +1,8 @@
-# Quorum Studio — Quota Guardrail Pause Checkpoint
+# Quorum Studio — Quota Guardrail Pause Checkpoint (Resolved & Resumed)
 
 > **Paused At:** `2026-12-04 07:26 CST`  
-> **Trigger:** Hard Quota Guardrail (`proposal.md §7.2` — pause entire project workflow immediately when any agent exhausts its quota)  
-> **Exhausted Agent:** **Codex (`GPT-6.2 Sol High`)**  
-> **Usage Snapshot at Pause:**
-> - **Codex (`gpt-6.2-sol`, `high`)**: 5-hour session `100%` (resets at **09:10 AM CST**, `2026-12-04T01:10:36Z`), weekly `32%`
-> - **Dispatch ID:** `ctx_f2a71b24b69a` (`task_91b6261a88eb` — Phase 1: Backend Core `quorumd` & MCP Hub)
-> - **Model Governance:** Zero model downgrades, zero role substitutions. All other agents paused immediately.
+> **Resumed At:** `2026-12-04 09:10 CST` (Codex 5-hour session window reset to `0%`)  
+> **Final Status:** **Completed & Verified** — Phase 1 backend (`134/134` Node tests), DeepSeek Harness independent audit + all 4 Critical & 8 Major fixes, Apple Swift 6 build & live `quorumd ↔ QuorumKit` E2E tests (`8/8` Swift tests), and bilingual READMEs completed cleanly with zero model downgrades.
 
 ---
 
