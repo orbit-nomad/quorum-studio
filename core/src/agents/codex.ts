@@ -21,12 +21,13 @@ const approvalMethods=['item/commandExecution/requestApproval','item/fileChange/
 const identity={clientInfo:{name:'quorumd',title:'Quorum Studio',version:'0.1.0'},capabilities:null} satisfies Params<'initialize'>;
 
 export function codexWindows(raw: GetAccountRateLimitsResponse | RateLimitSnapshot): QuotaWindow[] {
+  if(!raw||typeof raw!=='object')return [];
   const snapshot = 'rateLimits' in raw ? raw.rateLimits : raw;
   return [snapshot?.primary,snapshot?.secondary].flatMap(window => {
-    if (!window || !Number.isFinite(window.usedPercent)) return [];
+    if (!window || !Number.isFinite(window.usedPercent) || window.usedPercent<0) return [];
     const reset = window.resetsAt;
     return [{ window:window.windowDurationMins===300 ? '5h' : window.windowDurationMins===10080 ? '7d' : 'custom',usedPercent:Math.max(0,Math.min(100,window.usedPercent)),
-      source:'cli_status',...(typeof reset === 'number' ? { resetAt:reset < 1e12 ? reset*1000 : reset } : {}) }];
+      source:'cli_status',...(typeof reset === 'number' && Number.isFinite(reset) && reset>=0 && reset<=8640000000000000 ? { resetAt:reset < 1e12 ? reset*1000 : reset } : {}) }];
   });
 }
 
@@ -37,9 +38,9 @@ export class CodexAdapter implements AgentAdapter {
   #turns = new Map<string,(text: string) => Promise<void>>();
 
   constructor(command='codex',args:string[] = []) { this.#command=command;this.#args=args; }
-  async available() {
+  async available(signal?:AbortSignal) {
     try {
-      const {stdout} = await promisify(execFile)(this.#command,['--version'],{timeout:5000});
+      const {stdout} = await promisify(execFile)(this.#command,['--version'],{timeout:5000,maxBuffer:65536,killSignal:'SIGKILL',...(signal ? {signal} : {})});
       return {ok:true,version:stdout.trim()};
     } catch (error) { return {ok:false,reason:(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'binary_missing' : 'probe_failed'}; }
   }
@@ -55,6 +56,9 @@ export class CodexAdapter implements AgentAdapter {
     const lines = createInterface({input:child.stdout});
     const pending = new Map<number,{ resolve: (value:any) => void; reject: (reason:unknown) => void }>();
     let sequence=0, stopped=false;
+    let failure: Error|undefined;
+    const kill=(signal:NodeJS.Signals)=>{if(!stopped&&child.pid)try{process.kill(-child.pid,signal);}catch{}};
+    const callbackFailed=()=>{failure=new Error('Could not handle Codex app-server output');kill('SIGKILL');};
     const send=(event: object) => { if (!stopped && child.stdin.writable) child.stdin.write(JSON.stringify(event)+'\n'); };
     const request=<M extends Method>(method:M,...args:undefined extends Params<M> ? [params?:Params<M>] : [params:Params<M>]):Promise<any> => new Promise((resolve,reject) => {
       if (stopped) { reject(new Error('Codex app-server stopped')); return; }
@@ -64,22 +68,24 @@ export class CodexAdapter implements AgentAdapter {
       send({id,method,...(params ? {params} : {})});
     });
     const done=new Promise<void>(resolve => {
-      child.once('error',() => {});
+      child.once('error',(error:NodeJS.ErrnoException)=>{
+        failure=new Error(error.code==='ENOENT' ? 'Codex app-server executable is unavailable' : 'Could not start Codex app-server');
+      });
       child.once('close',() => {
         stopped=true;
-        for (const promise of pending.values()) promise.reject(new Error('Codex app-server stopped'));
+        for (const promise of pending.values()) promise.reject(failure ?? new Error('Codex app-server closed before replying'));
         pending.clear();
         resolve();
       });
     });
-    if(log)child.stderr.on('data',(data:Buffer)=>log(data.toString()));
+    if(log)child.stderr.on('data',(data:Buffer)=>{try{log(data.toString());}catch{callbackFailed();}});
     else child.stderr.resume();
     child.stdin.on('error',() => {});
     lines.on('line',line => {
       let event: any;
-      try { event=JSON.parse(line); } catch { log?.(line); return; }
+      try { event=JSON.parse(line); } catch { try{log?.(line);}catch{callbackFailed();} return; }
       if (!event || typeof event !== 'object') return;
-      if (event.method) handle(event,send);
+      if (event.method) {try{handle(event,send);}catch{callbackFailed();}}
       else {
         const promise=pending.get(event.id);
         if (promise) {
@@ -89,18 +95,32 @@ export class CodexAdapter implements AgentAdapter {
         }
       }
     });
-    const kill=(signal: NodeJS.Signals) => { if (!stopped && child.pid) try { process.kill(-child.pid,signal); } catch {} };
-    return {request,send,done,kill,pid:child.pid,close:() => { lines.close(); child.stdin.end(); kill('SIGTERM'); } };
+    let closing:Promise<void>|undefined;
+    const close=()=>closing??=(async()=>{
+      lines.close();
+      child.stdin.end();
+      kill('SIGTERM');
+      const deadline=setTimeout(()=>kill('SIGKILL'),1000);
+      try{await done;}finally{clearTimeout(deadline);}
+    })();
+    return {request,send,done,kill,pid:child.pid,close};
   }
 
-  async limits(env: NodeJS.ProcessEnv): Promise<QuotaWindow[]> {
+  async limits(env: NodeJS.ProcessEnv,external?:AbortSignal): Promise<QuotaWindow[]> {
+    const signal=AbortSignal.any([AbortSignal.timeout(5000),...(external ? [external] : [])]);
+    signal.throwIfAborted();
     const rpc=await this.#connect(process.cwd(),{...process.env,...env},[],()=>{});
-    const timer=setTimeout(() => rpc.kill('SIGKILL'),5000);
+    const stop=()=>{void rpc.close();};
+    signal.addEventListener('abort',stop,{once:true});
     try {
+      if(signal.aborted){stop();signal.throwIfAborted();}
       await rpc.request('initialize',identity);
       rpc.send(initialized);
       return codexWindows(await rpc.request('account/rateLimits/read'));
-    } finally { clearTimeout(timer); rpc.close(); }
+    } finally {
+      signal.removeEventListener('abort',stop);
+      await rpc.close();
+    }
   }
 
   async run(req: AgentRunRequest,sink: AgentEventSink,signal: AbortSignal): Promise<AgentRunResult> {
@@ -148,7 +168,6 @@ export class CodexAdapter implements AgentAdapter {
         case 'turn/completed': terminal((params as TurnCompletedNotification).turn?.status ?? 'failed'); break;
       }
     },sink.log);
-    if(rpc.pid)req.onProcess?.(rpc.pid);
     let term: NodeJS.Timeout | undefined, kill: NodeJS.Timeout | undefined;
     const abort=() => {
       if (turnId) void rpc.request('turn/interrupt',{threadId,turnId}).catch(()=>{});
@@ -159,6 +178,7 @@ export class CodexAdapter implements AgentAdapter {
     signal.addEventListener('abort',abort,{once:true});
     if (signal.aborted) abort();
     try {
+      if(rpc.pid)req.onProcess?.(rpc.pid);
       await rpc.request('initialize',identity);
       rpc.send(initialized);
       const threadParams={cwd:req.cwd,model:req.model,sandbox:req.access==='write' ? 'workspace-write':'read-only',approvalPolicy:'on-request',developerInstructions:req.systemPrompt} satisfies Params<'thread/start'>;
@@ -175,15 +195,12 @@ export class CodexAdapter implements AgentAdapter {
     } catch (error) {
       const message=String((error as Error).message);
       if (/usage limit|quota exhausted|insufficient.quota/i.test(message)) { sink.exhaustion('app_server_rate_limit'); return {status:'failed',finalText,errorCode:'E_QUOTA_EXHAUSTED'}; }
-      return signal.aborted ? {status:'interrupted',finalText} : {status:'failed',finalText,errorCode:/model.*(not found|unsupported)/i.test(message) ? 'E_MODEL_NOT_FOUND' : /auth|login/i.test(message) ? 'E_AUTH' : 'E_ADAPTER_CRASH'};
+      return signal.aborted ? {status:'interrupted',finalText} : {status:'failed',finalText,errorCode:/model.*(not found|unsupported)/i.test(message) ? 'E_MODEL_NOT_FOUND' : /auth|login/i.test(message) ? 'E_AUTH' : 'E_ADAPTER_CRASH',errorMessage:message==='Codex app-server executable is unavailable' ? message:'Codex app-server failed during the turn'};
     } finally {
       signal.removeEventListener('abort',abort);
       clearTimeout(term); clearTimeout(kill);
       this.#turns.delete(req.sessionId);
-      rpc.close();
-      const hardKill=setTimeout(() => rpc.kill('SIGKILL'),1000);
-      await rpc.done;
-      clearTimeout(hardKill);
+      await rpc.close();
     }
   }
 }

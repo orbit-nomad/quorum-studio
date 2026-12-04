@@ -22,6 +22,8 @@ interface Terminal {
   kill:(signal:'SIGHUP'|'SIGKILL')=>void;
   buffer:Buffer<ArrayBufferLike>;
   offset:number;
+  finished:Promise<void>;
+  killTimer:NodeJS.Timeout|undefined;
 }
 
 function optionalPty():PtyModule|undefined {
@@ -33,6 +35,7 @@ export class Terminals {
   #repo:Repo;
   #pty:PtyModule|undefined;
   #terminals=new Map<string,Terminal>();
+  #closing:Promise<void>|undefined;
   constructor(repo:Repo,enablePty=true) { this.#repo=repo; this.#pty=enablePty ? optionalPty():undefined; }
   get supportsPty(){return !!this.#pty;}
 
@@ -41,18 +44,24 @@ export class Terminals {
     const executable=command[0];
     if(!executable)throw new ApiError(422,'validation_failed','Terminal command is empty');
     const cwd=request.cwd ? await workspacePath(ws.path,request.cwd):ws.path;
+    if(this.#closing)throw new ApiError(503,'unavailable','Terminal service is shutting down');
     const env={...process.env,...request.env};
     const info:TerminalInfo={id:id('term'),workspaceId:ws.id,...(taskId ? {taskId} : {}),command,cols:request.cols,rows:request.rows,pty:false,state:'running',createdAt:Date.now()};
-    const terminal:Terminal={info,buffer:Buffer.alloc(0),offset:0,send:()=>{},kill:()=>{}};
+    const {promise:finished,resolve:finish}=Promise.withResolvers<void>();
+    const terminal:Terminal={info,buffer:Buffer.alloc(0),offset:0,send:()=>{},kill:()=>{},finished,killTimer:undefined};
     this.#terminals.set(info.id,terminal);
     const emit=(stream:'pty'|'stdout'|'stderr',data:Buffer,exitCode?:number)=>{
+      if(info.state==='exited'&&exitCode===undefined)return;
       this.#repo.emitVolatile('terminal.output','terminal:'+info.id,{terminalId:info.id,workspaceId:ws.id,...(taskId ? {taskId} : {}),
         offset:terminal.offset,dataB64:data.toString('base64'),stream,gap:false,...(exitCode===undefined ? {} : {exitCode})});
       terminal.offset+=data.length;
       terminal.buffer=Buffer.concat([terminal.buffer,data]).subarray(-262144);
     };
     const exit=(stream:'pty'|'stdout',code:number)=>{
-      info.state='exited';info.exitCode=code;emit(stream,Buffer.alloc(0),code);
+      if(info.state==='exited')return;
+      clearTimeout(terminal.killTimer);
+      info.state='exited';info.exitCode=code;
+      try{emit(stream,Buffer.alloc(0),code);}finally{finish();}
     };
     if(this.#pty){
       try {
@@ -100,13 +109,25 @@ export class Terminals {
   }
 
   kill(ws:string,terminalId:string):void{
-    const {info,kill}=this.#get(ws,terminalId);
-    if(info.state!=='running')return;
-    try{kill('SIGHUP');}catch{}
-    setTimeout(()=>{if(info.state==='running')try{kill('SIGKILL');}catch{}},2000).unref();
+    const terminal=this.#get(ws,terminalId);
+    if(terminal.info.state!=='running'||terminal.killTimer)return;
+    try{terminal.kill('SIGHUP');}catch{}
+    terminal.killTimer=setTimeout(()=>{if(terminal.info.state==='running')try{terminal.kill('SIGKILL');}catch{}},2000);
+    terminal.killTimer.unref();
   }
 
-  close():void{
-    for(const {info} of this.#terminals.values())this.kill(info.workspaceId,info.id);
+  close():Promise<void>{
+    if(this.#closing)return this.#closing;
+    const {promise,resolve}=Promise.withResolvers<void>();
+    this.#closing=promise;
+    const active=[...this.#terminals.values()].filter(terminal=>terminal.info.state==='running');
+    for(const {info} of active)this.kill(info.workspaceId,info.id);
+    const deadline=setTimeout(()=>{
+      for(const {info,killTimer} of active){clearTimeout(killTimer);info.state='exited';}
+      resolve();
+    },4000);
+    deadline.unref();
+    void Promise.all(active.map(terminal=>terminal.finished)).then(()=>{clearTimeout(deadline);resolve();});
+    return promise;
   }
 }

@@ -85,6 +85,17 @@ CREATE TABLE global_quota_gate (id INTEGER PRIMARY KEY CHECK(id=1),body_json TEX
 DELETE FROM policy_rules AS old WHERE id<>(SELECT MAX(id) FROM policy_rules AS newest
   WHERE newest.tool=old.tool AND newest.workspace_id IS old.workspace_id AND newest.agent_id IS old.agent_id AND newest.provenance=old.provenance);
 CREATE UNIQUE INDEX policy_rules_scope ON policy_rules(tool,COALESCE(workspace_id,''),COALESCE(agent_id,''),provenance);`,
+  `-- Historical hints may contain complete credentials; only later rotations can establish a safe hint.
+UPDATE accounts SET secret_hint=NULL WHERE secret_hint IS NOT NULL;
+CREATE INDEX events_age ON events(ts);
+CREATE INDEX messages_first_user ON messages(session_id,seq) WHERE role='user';
+CREATE INDEX node_runs_current ON node_runs(task_id,node_id,role) WHERE superseded_by IS NULL;
+CREATE INDEX checkpoints_task_workspace ON checkpoints(task_id,workspace_id);
+CREATE INDEX usage_ledger_age ON usage_ledger(ts);
+CREATE INDEX quota_samples_age ON quota_samples(sampled_at);
+CREATE INDEX approvals_recent ON approvals(requested_at DESC,id);
+CREATE INDEX bridge_correlation ON bridge_messages(correlation_id,direction);
+CREATE INDEX bridge_inbox ON bridge_messages(direction,seq);`,
 ];
 
 export function openDatabase(path: string): DatabaseSync {

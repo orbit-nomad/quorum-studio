@@ -3,6 +3,7 @@ import { ToolInvokeResponseSchema,ToolDescriptorSchema } from '@quorum/core/prot
 import type { JsonValue,ToolDescriptor,ToolInvokeRequest,ToolName } from '@quorum/core/protocol';
 import { z } from 'zod';
 
+const daemonFailureSchema=z.object({error:z.object({code:z.string(),message:z.string()})});
 const catalogSchema=z.strictObject({items:z.array(ToolDescriptorSchema)});
 export class DaemonError extends Error {
   readonly code: string;
@@ -31,20 +32,33 @@ export class DaemonClient {
       response=await fetch(this.#url+path,{method,redirect:'error',headers:{authorization:'Bearer '+this.#token,...(body===undefined ? {} : {'content-type':'application/json'})},
         ...(body===undefined ? {} : {body:JSON.stringify(body)}),signal});
     }catch(error){throw new DaemonError(signal.aborted ? 'E_CANCELLED':'E_DAEMON_UNAVAILABLE',signal.aborted ? 'MCP call cancelled':'Could not reach quorumd');}
-    const result=await response.json() as {error?:{code?:string;message?:string}};
-    if(!response.ok)throw new DaemonError(result.error?.code ?? 'E_DAEMON',result.error?.message ?? 'Daemon request failed');
+    let result:unknown;
+    try{result=await response.json();}
+    catch{
+      if(signal.aborted)throw new DaemonError('E_CANCELLED','MCP call cancelled');
+      throw new DaemonError('E_DAEMON_PROTOCOL','quorumd returned invalid JSON (HTTP '+response.status+')');
+    }
+    if(!response.ok){
+      const error=daemonFailureSchema.safeParse(result);
+      if(error.success)throw new DaemonError(error.data.error.code,error.data.error.message);
+      throw new DaemonError('E_DAEMON','quorumd returned HTTP '+response.status);
+    }
     return result;
   }
 
   async list(signal:AbortSignal):Promise<ToolDescriptor[]> {
     const result=await this.#request('/tools','GET',signal);
-    return catalogSchema.parse(result).items as ToolDescriptor[];
+    const parsed=catalogSchema.safeParse(result);
+    if(!parsed.success)throw new DaemonError('E_DAEMON_PROTOCOL','quorumd returned an incompatible tool catalog');
+    return parsed.data.items as ToolDescriptor[];
   }
 
   async invoke(tool:ToolName,args:Record<string,JsonValue>,signal:AbortSignal,callId=randomUUID() as string){
     const context={...this.#context,...(this.#bridge && typeof args.workspaceId==='string' ? {workspaceId:args.workspaceId} : {})};
     const request:ToolInvokeRequest={tool,args,callId,context,provenance:this.#bridge ? 'chatgpt_bridge':'mcp'};
-    const result=ToolInvokeResponseSchema.parse(await this.#request('/tools/invoke','POST',signal,request));
+    const parsed=ToolInvokeResponseSchema.safeParse(await this.#request('/tools/invoke','POST',signal,request));
+    if(!parsed.success)throw new DaemonError('E_DAEMON_PROTOCOL','quorumd returned an incompatible tool result');
+    const result=parsed.data;
     if(!result.ok)throw new DaemonError(result.error?.code ?? 'E_TOOL_FAILED',result.error?.message ?? 'Quorum tool failed');
     return result.result ?? null;
   }

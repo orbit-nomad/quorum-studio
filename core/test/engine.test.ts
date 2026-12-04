@@ -152,6 +152,7 @@ for(const strict of [true,false]){
     await d.json('PUT','/agents/codex',{...profile,accountPool:[backup.id,wrong.id,primary.id]});
     const def=workflow('quota','serial_shared',[agent('write')]);
     def.policy.pauseOnQuotaExhausted=strict;
+    if(strict)def.policy.checkpointOn=[];
     await d.json('POST','/workflows',{definition:def},201);
     const task=await d.json<TaskDetail>('POST','/tasks',create(def.id,d.workspace.id),201),key=task.task.id;
     assert.equal(await completed(d,key),strict ? 'paused':'completed');
@@ -160,7 +161,7 @@ for(const strict of [true,false]){
     assert.equal(outbox?.type==='quota.exhausted' && outbox.payload.action,strict ? 'paused':'failover');
     if(strict){
       assert.equal(d.locks.state(d.workspace.id).held,false);
-      assert.ok(d.engine.checkpoints(key).some(cp=>cp.reason==='quota_pause'));
+      assert.deepEqual(d.engine.checkpoints(key).map(cp=>cp.reason),['quota_pause']);
       assert.ok(Number(outbox?.ts)-task.task.createdAt<15000);
     }
   });

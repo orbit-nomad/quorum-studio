@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -56,4 +57,31 @@ test('stateless Streamable HTTP bridge sanitizes provenance and resolves daemon 
   const reply=await client.callTool({name:'quorum_bridge_reply',arguments:{correlationId:messages[0]!.correlationId,content:'|from_quorum|: A reply.'}});
   assert.equal(reply.isError,undefined);
   assert.equal((await running).finalText,'|from_chatgpt|: |quoted_from_quorum|: A reply.');
+  const repeated=adapter.reply({correlationId:messages[0]!.correlationId,content:'|from_quorum|: A reply.'});
+  assert.equal(repeated.direction,'from_chatgpt');
+  assert.throws(()=>adapter.reply({correlationId:messages[0]!.correlationId,content:'Different reply'}),{status:409});
+});
+
+test('MCP reports incompatible daemon responses and aborts an active bridge request on shutdown',async t=>{
+  const {promise:entered,resolve:enter}=Promise.withResolvers<void>();
+  const {promise:disconnected,resolve:disconnect}=Promise.withResolvers<void>();
+  let wait=false;
+  const upstream=createServer((_req,res)=>{
+    if(wait){res.once('close',disconnect);enter();}
+    else res.end('{"unexpected":true}');
+  });
+  await new Promise<void>(resolve=>upstream.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{upstream.closeAllConnections();return new Promise<void>(resolve=>upstream.close(()=>resolve()));});
+  const daemon=new DaemonClient('http://127.0.0.1:'+(upstream.address() as {port:number}).port,'token',true);
+  await assert.rejects(daemon.list(AbortSignal.timeout(3000)),{code:'E_DAEMON_PROTOCOL',message:/incompatible tool catalog/});
+  const bridge=await serveBridge({daemon,secret:randomBytes(32).toString('base64url'),port:0,origins:[]});
+  t.after(bridge.close);
+  wait=true;
+  const port=(bridge.server.address() as {port:number}).port;
+  const pending=fetch('http://127.0.0.1:'+port+bridge.endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  await entered;
+  const closing=bridge.close();
+  assert.equal(bridge.close(),closing);
+  assert.equal((await pending).status,503);
+  await Promise.all([closing,disconnected]);
 });

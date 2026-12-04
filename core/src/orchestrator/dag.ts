@@ -107,6 +107,19 @@ export function validate(definition: unknown, profiles?: ReadonlyMap<string, Age
     if (node.kind === 'loop' && (node.maxIterations < 1 || node.maxIterations > 10 ||
       (node.loopType === 'maker_checker' ? node.worker || node.maker?.output !== 'patch_checkpoint' || node.checker?.output !== 'review_verdict' :
         node.maker || node.checker || !node.worker || !['test_polish_report','experiment_run'].includes(node.worker.output)))) add('E_LOOP_CONFIG','Invalid loop steps or iteration budget',node.id);
+    const checkpointSteps=node.kind==='loop' ? [node.maker,node.checker,node.worker] : node.kind==='agent' ? [node]:[];
+    for (const step of checkpointSteps) {
+      if (!step) continue;
+      const outputReason=node.kind==='loop' ? 'loop_iteration':'node_succeeded';
+      const required=step.output==='patch_checkpoint' ? ['lock_transfer',outputReason] as const :
+        step.output==='test_polish_report' ? [outputReason] as const : [];
+      if (required.length && (step.access!=='write' || required.some(reason=>!def.policy.checkpointOn.includes(reason)))) {
+        add('E_CONTRACT_MISMATCH','Output '+step.output+' requires write access and checkpoint reasons '+required.join(', '),node.id,'policy.checkpointOn');
+      }
+      if (step.tools.includes('quorum_run_experiment') && !def.policy.checkpointOn.includes('lock_transfer')) {
+        add('E_CONTRACT_MISMATCH','Experiments require a lock_transfer checkpoint',node.id,'policy.checkpointOn');
+      }
+    }
     if (node.kind === 'debate' && (node.participants.length < 2 || node.participants.some(step => !node.inputs[step.planInput]))) add('E_SCHEMA','Debate needs two or more bound plans',node.id);
     for (const dep of node.needs) if (node.needs.some(other => other !== dep && byAncestor.get(other)?.has(dep))) add('W_REDUNDANT_EDGE','Dependency is already transitive: ' + dep,node.id);
   }
@@ -131,7 +144,12 @@ export function planDeletion(definition: WorkflowDefinition, nodeId: string, rew
   const [base,role] = nodeId.split('.');
   const parent = original.get(base ?? '');
   const collapse = parent?.kind === 'loop' && role === 'checker' && parent.checker && parent.maker;
-  const removed = original.get(nodeId) ?? (parent?.kind === 'loop' && role === 'worker' && parent.worker ? parent : undefined);
+  if (parent?.kind==='loop' && parent.loopType==='self_refine' && role==='worker' && parent.worker) {
+    plan.validation.issues.push({code:'E_LOOP_CONFIG',severity:'error',nodeId,field:'worker',cyclePath:[],
+      message:'A self-refine loop requires its worker. Delete the whole loop explicitly to remove it.'});
+    return {definition:def,plan,blocked:true};
+  }
+  const removed = original.get(nodeId);
   if (!removed && !collapse) return undefined;
   if (collapse && parent?.kind === 'loop') {
     const { loopType,maxIterations,onExhausted,stagnationWindow,maker,checker,worker,exit,...common } = parent;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
-import { mkdtemp,writeFile,rm } from 'node:fs/promises';
+import { mkdtemp,readFile,writeFile,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -157,4 +157,55 @@ test('all tool-enabled CLI adapters pass through the scoped MCP server and token
     assert.equal(result.status,'completed',kind);
     assert.equal(result.finalText,'MCP config received',kind);
   }
+});
+
+test('Codex limits reaps a child that ignores SIGTERM and CLI callback failures stop their child',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'quorum-adapter-shutdown-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const executable=join(dir,'stubborn-agent'),pidPath=join(dir,'pid');
+  await writeFile(executable,'#!'+process.execPath+'\n'+[
+    "const fs=require('node:fs');",
+    "process.on('SIGTERM',()=>{});",
+    "setInterval(()=>{},1000);",
+    "if(process.argv[2]==='app-server'){",
+    "  fs.writeFileSync(process.env.QUORUM_TEST_PID,String(process.pid));",
+    "  const lines=require('node:readline').createInterface({input:process.stdin});",
+    "  lines.on('line',line=>{const {id,method}=JSON.parse(line);if(id)console.log(JSON.stringify({id,result:method==='initialize'?{}:{rateLimits:{primary:{usedPercent:20}}}}));});",
+    "}else console.log(JSON.stringify({type:'delta',text:'partial output'}));",
+  ].join('\n'),{mode:0o755});
+  const code=new CodexAdapter(executable);
+  assert.equal((await code.limits({QUORUM_TEST_PID:pidPath}))[0]?.usedPercent,20);
+  const pid=Number(await readFile(pidPath,'utf8'));
+  assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
+  const cli=new CliAdapter('claude_cli',executable);
+  const {sink}=recorder();
+  let child:number|undefined;
+  sink.delta=()=>{throw new Error('Output consumer failed');};
+  const result=await cli.run({...request(dir),onProcess:pid=>{child=pid;}},sink,AbortSignal.timeout(3000));
+  assert.equal(result.errorMessage,'Could not handle agent CLI output');
+  assert.ok(child);
+  assert.throws(()=>process.kill(child!,0),{code:'ESRCH'});
+  const missing=await new CliAdapter('claude_cli',join(dir,'missing')).run(request(dir),recorder().sink,AbortSignal.timeout(3000));
+  assert.equal(missing.errorMessage,'Agent CLI executable is unavailable');
+});
+
+test('HTTP adapter identifies broken SSE and never replays an interrupted stream',async t=>{
+  let calls=0;
+  const server=createServer((req,res)=>{
+    ++calls;
+    req.resume();
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.end('data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: {"choices":[');
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{server.closeAllConnections();return new Promise<void>(resolve=>server.close(()=>resolve()));});
+  const account:Account={id:'acct_broken',kind:'relay',provider:'custom',dialect:'openai',baseUrl:'http://127.0.0.1:'+(server.address() as {port:number}).port,
+    label:'Broken fixture',models:['fixture-model'],modelAliases:{},priority:0,enabled:true,hasSecret:false,balanceProbe:{kind:'none',intervalSec:300},
+    windowLimits:[],health:'unknown',createdAt:Date.now(),updatedAt:Date.now()};
+  const capture=recorder();
+  const result=await new HttpAdapter('openai_api').run({...request(process.cwd()),account:{account,upstreamModel:'fixture-model',env:{}}},capture.sink,AbortSignal.timeout(3000));
+  assert.equal(result.errorCode,'E_ADAPTER_CRASH');
+  assert.match(result.errorMessage ?? '',/stream ended unexpectedly/);
+  assert.equal(capture.text,'partial');
+  assert.equal(calls,1);
 });

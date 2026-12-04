@@ -44,7 +44,10 @@ export class Approvals {
     const row=requireValue(this.#repo.get('SELECT body_json FROM approvals WHERE id=?',approvalId),'Approval');
     return decode(row.body_json);
   }
-  list(): Approval[] { return this.#repo.all('SELECT body_json FROM approvals ORDER BY requested_at DESC,id').map(row=>decode(row.body_json)); }
+  list(state?:'pending'|'resolved'):Approval[] {
+    const filter=state==='pending' ? " WHERE state='pending'" : state==='resolved' ? " WHERE state<>'pending'" : '';
+    return this.#repo.all('SELECT body_json FROM approvals'+filter+' ORDER BY requested_at DESC,id').map(row=>decode(row.body_json));
+  }
   async ask(request: Omit<Approval,'id'|'state'|'requestedAt'>,signal: AbortSignal,timeoutSec=900): Promise<ApprovalResult> {
     signal.throwIfAborted();
     const requestedAt=Date.now();

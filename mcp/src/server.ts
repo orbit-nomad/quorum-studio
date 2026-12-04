@@ -16,10 +16,22 @@ export async function mcpServer(daemon:DaemonClient,transport:Transport,signal:A
 export async function stdio(daemon:DaemonClient):Promise<void>{
   const owner=new AbortController();
   const transport=new StdioServerTransport();
-  const server=await mcpServer(daemon,transport,owner.signal,randomUUID());
-  const stop=()=>{owner.abort();void server.close().catch(()=>{});};
+  const stop=()=>owner.abort();
   process.stdin.once('end',stop);
   process.stdin.once('close',stop);
   process.once('SIGINT',stop);
   process.once('SIGTERM',stop);
+  let server:Awaited<ReturnType<typeof mcpServer>>|undefined;
+  try{
+    server=await mcpServer(daemon,transport,owner.signal,randomUUID());
+    if(!owner.signal.aborted)await new Promise<void>(resolve=>owner.signal.addEventListener('abort',()=>resolve(),{once:true}));
+  }catch(error){
+    if(!owner.signal.aborted)throw error;
+  }finally{
+    process.stdin.off('end',stop);
+    process.stdin.off('close',stop);
+    process.off('SIGINT',stop);
+    process.off('SIGTERM',stop);
+    await server?.close();
+  }
 }

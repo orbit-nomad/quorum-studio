@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { AgentAdapter, AgentEventSink, AgentRunRequest, AgentRunResult } from './adapter.ts';
 import { usageFrom } from './adapter.ts';
-import { classify, quotaHeaders, retryAfter } from '../gateway/quota.ts';
+import { classify, providerBody as readProviderBody, quotaHeaders, retryAfter } from '../gateway/quota.ts';
 import { toolCatalog,ToolNameSchema } from '../protocol/index.ts';
 import type { JsonValue,ToolName } from '../protocol/index.ts';
 
@@ -12,7 +12,7 @@ type ToolCall={id:string;name:string;argumentsJson:string};
 type Completed={text:string;calls:ToolCall[]};
 class ProviderError extends Error {
   code:string;
-  constructor(code:string){super(code);this.code=code;}
+  constructor(code:string,message=code){super(message);this.code=code;}
 }
 
 export async function* sse(response: Response): AsyncGenerator<any> {
@@ -75,7 +75,15 @@ export class HttpAdapter implements AgentAdapter {
       const response=await fetch(url,{method:'POST',headers,body:JSON.stringify(body),redirect:'error',signal});
       sink.rateLimit(quotaHeaders(response.headers));
       if(response.ok)return response;
-      const message=(await response.text()).slice(0,65536);
+      let message='';
+      if(response.status>=500||response.status===408)await response.body?.cancel().catch(()=>{});
+      else{
+        try{message=await readProviderBody(response);}
+        catch(error){
+          if(signal.aborted)throw error;
+          if(response.status===400)throw new ProviderError('E_ADAPTER_CRASH','Could not read the provider error response');
+        }
+      }
       const type=classify(response.status,message);
       const reset=retryAfter(response.headers.get('retry-after'));
       if(type==='exhausted'){
@@ -83,17 +91,20 @@ export class HttpAdapter implements AgentAdapter {
         throw new ProviderError('E_QUOTA_EXHAUSTED');
       }
       if(type==='transient'&&attempt<3){
-        await sleep(Math.max((2**attempt)*1000*(0.8+0.4*Math.random()),(reset ?? 0)-Date.now()),undefined,{signal});
+        const delay=Math.max((2**attempt)*1000*(0.8+0.4*Math.random()),(reset ?? 0)-Date.now());
+        await sleep(Math.min(delay,2147483647),undefined,{signal});
         continue;
       }
       if(schema&&response.status===400&&/schema|response.format|output.config|responseMimeType/i.test(message))throw new ProviderError('E_SCHEMA_UNSUPPORTED');
-      throw new ProviderError(type==='auth' ? 'E_AUTH' : type==='transient' ? 'E_RATE_LIMITED' : /model.*not found|model_not_found/i.test(message) ? 'E_MODEL_NOT_FOUND' : 'E_ADAPTER_CRASH');
+      const code=type==='auth' ? 'E_AUTH' : response.status===429 ? 'E_RATE_LIMITED' : /model.*not found|model_not_found/i.test(message) ? 'E_MODEL_NOT_FOUND' : 'E_ADAPTER_CRASH';
+      throw new ProviderError(code,'Provider returned HTTP '+response.status);
     }
   }
 
   async #collect(response:Response,sink:AgentEventSink,responses=false):Promise<Completed> {
     let text='';
     const calls=new Map<number,ToolCall>(), usage:Record<string,unknown>={};
+    let received=false;
     const tool=(index:number,callId:string|undefined,name:string|undefined,args:string|undefined)=>{
       const item=calls.get(index) ?? {id:callId ?? randomUUID(),name:'',argumentsJson:''};
       if(callId)item.id=callId;
@@ -106,9 +117,11 @@ export class HttpAdapter implements AgentAdapter {
       if(typeof delta==='string'&&delta){text+=delta;sink.delta('text',delta);}
     };
     for await(const event of sse(response)){
-      if(event.error)throw new ProviderError('E_ADAPTER_CRASH');
+      if(!event||typeof event!=='object'||Array.isArray(event))throw new ProviderError('E_ADAPTER_CRASH','Provider sent an invalid stream event');
+      if(event.error)throw new ProviderError('E_ADAPTER_CRASH','Provider reported an error in the stream');
+      received=true;
       if(responses){
-        if(event.type==='response.failed'||event.type==='response.incomplete')throw new ProviderError('E_ADAPTER_CRASH');
+        if(event.type==='response.failed'||event.type==='response.incomplete')throw new ProviderError('E_ADAPTER_CRASH','Provider could not complete the response');
         if(event.type==='response.output_text.delta')part(event.delta);
         if(event.type==='response.reasoning_summary_text.delta'&&typeof event.delta==='string')sink.delta('reasoning',event.delta);
         if(event.type==='response.output_item.added'&&event.item?.type==='function_call')tool(Number(event.output_index),event.item.call_id,event.item.name,event.item.arguments);
@@ -134,6 +147,7 @@ export class HttpAdapter implements AgentAdapter {
       }
       Object.assign(usage,event.message?.usage,event.usage,event.usageMetadata);
     }
+    if(!received)throw new ProviderError('E_ADAPTER_CRASH','Provider returned an empty stream');
     if(Object.keys(usage).length)sink.usage(usageFrom(usage));
     return {text,calls:[...calls.values()]};
   }
@@ -183,7 +197,10 @@ export class HttpAdapter implements AgentAdapter {
           schema=undefined;
           response=await this.#request(url,headers,providerBody(this.kind,req,model,messages,tools,undefined,responses),sink,signal,false);
         }
-        const completed=await this.#collect(response,sink,responses);
+        const completed=await this.#collect(response,sink,responses).catch(error=>{
+          if(signal.aborted||error instanceof ProviderError)throw error;
+          throw new ProviderError('E_ADAPTER_CRASH','Provider stream ended unexpectedly or contained invalid data');
+        });
         finalText=completed.text;
         if(completed.calls.length){
           if(completed.calls.length>16)throw new ProviderError('E_TOOL_BUDGET');
@@ -210,8 +227,9 @@ export class HttpAdapter implements AgentAdapter {
       }
       return {status:'failed',finalText,errorCode:'E_TOOL_BUDGET'};
     }catch(error){
-      if(error instanceof ProviderError)return {status:'failed',finalText,errorCode:error.code};
-      return signal.aborted ? {status:'interrupted',finalText} : {status:'failed',finalText,errorCode:'E_ADAPTER_CRASH'};
+      if(signal.aborted)return {status:'interrupted',finalText};
+      if(error instanceof ProviderError)return {status:'failed',finalText,errorCode:error.code,errorMessage:error.message};
+      return {status:'failed',finalText,errorCode:'E_ADAPTER_CRASH',errorMessage:'Could not reach the configured provider'};
     }
   }
 }

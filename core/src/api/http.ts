@@ -41,6 +41,8 @@ export class Router {
   #auth: (token:string,transport:Transport)=>Caller|undefined;
   #available:()=>boolean;
   #pending=new Map<string,{hash:string;response:Promise<Response>}>();
+  #inflight=new Set<Promise<Response>>();
+  #shutdown=new AbortController();
   constructor(routes:Route[],repo:Repo,auth:(token:string,transport:Transport)=>Caller|undefined,available=()=>true) {
     this.#routes=routes.map(route=>{
       const keys:string[]=[];
@@ -52,7 +54,23 @@ export class Router {
 
   authenticate(token: string|undefined,transport:Transport): Caller|undefined { return token ? this.#auth(token,transport) : undefined; }
 
-  async dispatch(method:string,path:string,headers:Record<string,string|undefined>,input:unknown,transport:Transport,signal:AbortSignal,source?:string):Promise<Response> {
+  dispatch(method:string,path:string,headers:Record<string,string|undefined>,input:unknown,transport:Transport,signal:AbortSignal,source?:string):Promise<Response> {
+    if(this.#shutdown.signal.aborted)return Promise.resolve(this.#interrupted());
+    const result=this.#dispatch(method,path,headers,input,transport,AbortSignal.any([signal,this.#shutdown.signal]),source);
+    this.#inflight.add(result);
+    return result.finally(()=>this.#inflight.delete(result));
+  }
+
+  get draining():boolean{return this.#shutdown.signal.aborted;}
+
+  #interrupted():Response {return errorResponse(new ApiError(503,'unavailable','Request interrupted'));}
+
+  async drain():Promise<void>{
+    this.#shutdown.abort();
+    await Promise.allSettled(this.#inflight);
+  }
+
+  async #dispatch(method:string,path:string,headers:Record<string,string|undefined>,input:unknown,transport:Transport,signal:AbortSignal,source?:string):Promise<Response> {
     try {
       if (!path.startsWith('/')||path.startsWith('//')) throw new ApiError(400,'bad_request','Invalid request path');
       const url=new URL(path,'http://localhost');
@@ -79,7 +97,7 @@ export class Router {
           const payload=await route.handler({params,query:url.searchParams,caller,signal,transport,...(source ? {source} : {}),body:()=>body as never});
           const status=route.status ?? 200;
           return {status,...(status===204 || payload===undefined ? {} : {body:JSON.parse(encode(payload)) as JsonValue})};
-        } catch(error){return errorResponse(error);}
+        } catch(error){return signal.aborted && !(error instanceof ApiError) ? this.#interrupted():errorResponse(error);}
       };
       const key=method==='POST' && !route.anonymous && route.pattern!=='/sync/pairing' && route.pattern!=='/sync/devices/delegate' ? headers['idempotency-key']:undefined;
       if (!key) return await invoke();
@@ -98,7 +116,7 @@ export class Router {
       }).finally(()=>this.#pending.delete(scope));
       this.#pending.set(scope,{hash,response});
       return await response;
-    } catch(error){return errorResponse(error);}
+    } catch(error){return signal.aborted && !(error instanceof ApiError) ? this.#interrupted():errorResponse(error);}
   }
 }
 
@@ -128,9 +146,9 @@ export function listener(router:Router,transport:Transport,tls?:{key:Buffer;cert
       result=await router.dispatch(request.method ?? 'GET',request.url ?? '/',{
         authorization:request.headers.authorization,'idempotency-key':typeof request.headers['idempotency-key']==='string' ? request.headers['idempotency-key']:undefined,
       },body,transport,controller.signal,request.socket.remoteAddress);
-    } catch(error){result=errorResponse(error);}
+    } catch(error){if(response.destroyed)return;result=errorResponse(error);}
     if(response.destroyed)return;
-    response.writeHead(result.status,{'Cache-Control':'no-store',...(result.body===undefined ? {} : {'Content-Type':'application/json; charset=utf-8'}),...result.headers});
+    response.writeHead(result.status,{'Cache-Control':'no-store',...(router.draining ? {Connection:'close'} : {}),...(result.body===undefined ? {} : {'Content-Type':'application/json; charset=utf-8'}),...result.headers});
     response.end(result.body===undefined ? '' : encode(result.body));
   };
   const server=tls ? createTlsServer(tls,(req,res)=>void requestHandler(req,res)) : createServer((req,res)=>void requestHandler(req,res));
@@ -147,6 +165,8 @@ export async function listen(server:Server,port:number,host:string):Promise<void
 }
 
 export async function stopListener(server:Server):Promise<void> {
-  server.closeAllConnections();
-  await new Promise<void>(resolve=>server.close(()=>resolve()));
+  const deadline=setTimeout(()=>server.closeAllConnections(),5000);
+  deadline.unref();
+  try{await new Promise<void>(resolve=>server.close(()=>resolve()));}
+  finally{clearTimeout(deadline);}
 }

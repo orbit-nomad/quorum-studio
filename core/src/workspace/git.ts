@@ -260,15 +260,16 @@ export class GitManager {
     },newObject,ws.id);
   }
 
-  async rollback(ws: Workspace, target: Checkpoint, path?: string): Promise<Checkpoint> {
+  async rollback(ws: Workspace, target: Checkpoint, path?: string, recordResult=true): Promise<Checkpoint> {
     if (target.workspaceId !== ws.id) throw new ApiError(422,'validation_failed','Checkpoint belongs to another workspace');
     if (path !== undefined) await workspacePath(ws.path,path,ws.policy.protectedPaths);
     const env = await this.#env(ws);
     const pre = await this.checkpoint(ws,'pre_rollback',path ? 'Revert '+path : 'Before rollback',target.taskId ? { taskId:target.taskId } : {});
     const diff = await this.#diff(ws,target.sha,pre.sha,env,'stat',path ? [path] : []);
     const paths=[...new Set(diff.files.flatMap(file=>file.oldPath ? [file.oldPath,file.path]:[file.path]))];
+    for(const changed of paths)await workspacePath(ws.path,changed,ws.policy.protectedPaths);
     await this.restorePaths(ws,target,paths);
-    await this.checkpoint(ws,'manual','After rollback',target.taskId ? { taskId:target.taskId } : {});
+    if(recordResult)await this.checkpoint(ws,'manual','After rollback',target.taskId ? { taskId:target.taskId } : {});
     return pre;
   }
 
@@ -286,7 +287,7 @@ export class GitManager {
     }),newObject,ws.id);
   }
 
-  async readOnlySnapshot(ws: Workspace, checkpoint: Checkpoint): Promise<{ path: string; close: () => Promise<void> }> {
+  async readOnlySnapshot(ws: Workspace, checkpoint?: Checkpoint): Promise<{ path: string; close: () => Promise<void> }> {
     const directory=await mkdtemp(join(tmpdir(),'quorum-read-'));
     const archive=join(directory,'tree.tar'),path=join(directory,'tree');
     let closed=false;
@@ -314,7 +315,17 @@ export class GitManager {
     };
     try {
       await mkdir(path);
-      await this.archive(ws,checkpoint.sha,archive);
+      if(checkpoint)await this.archive(ws,checkpoint.sha,archive);
+      else {
+        const env=await this.#env(ws),key=await this.#metadataKey(ws,env);
+        const objects=join(directory,'objects');
+        await mkdir(objects);
+        const scratch={...env,GIT_OBJECT_DIRECTORY:objects,GIT_ALTERNATE_OBJECT_DIRECTORIES:JSON.stringify(join(key,'objects'))};
+        await this.#mutateMetadata(key,()=>this.#withIndex(ws,scratch,async index=>{
+          const tree=(await this.command(ws.path,['write-tree'],index)).trim();
+          await this.command(ws.path,['archive','--format=tar','--output='+archive,tree],index);
+        }),()=>false,ws.id);
+      }
       await exec('tar',['-xf',archive,'-C',path],{timeout:120000});
       await rm(archive);
       await modes(path,false);

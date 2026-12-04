@@ -22,7 +22,7 @@ export interface AgentEventSink {
 export interface AgentRunResult { status: 'completed'|'interrupted'|'failed'; finalText: string; structured?: unknown; errorCode?: string; errorMessage?: string }
 export interface AgentAdapter {
   readonly kind: AdapterKind;
-  available(): Promise<{ ok: boolean; version?: string; reason?: string }>;
+  available(signal?:AbortSignal): Promise<{ ok: boolean; version?: string; reason?: string }>;
   run(request: AgentRunRequest,sink: AgentEventSink,signal: AbortSignal): Promise<AgentRunResult>;
   steer?(sessionId: string,text: string): Promise<void>;
 }
@@ -36,10 +36,10 @@ export class Adapters {
     if (!adapter) throw new ApiError(412,'precondition_failed','Adapter '+kind+' is not configured');
     return adapter;
   }
-  available(kind: AdapterKind): ReturnType<AgentAdapter['available']> {
+  available(kind: AdapterKind,signal?:AbortSignal): ReturnType<AgentAdapter['available']> {
     const cached = this.#status.get(kind);
     if (cached && cached.expires > Date.now()) return cached.result;
-    const result = this.get(kind).available();
+    const result = this.get(kind).available(signal);
     this.#status.set(kind,{ expires:Date.now()+300000,result });
     return result;
   }

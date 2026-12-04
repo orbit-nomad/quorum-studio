@@ -27,6 +27,7 @@ export class EventHub {
   #poll:NodeJS.Timeout;
   #heartbeat:NodeJS.Timeout;
   #volatile:()=>void;
+  #closing:Promise<void>|undefined;
 
   constructor(repo:Repo,daemonId:string) {
     this.#repo=repo;this.#daemonId=daemonId;
@@ -46,6 +47,7 @@ export class EventHub {
 
   attach(server:Server,router:Router,transport:Transport):void {
     server.on('upgrade',(request,socket,head)=>{
+      if(this.#closing){socket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n');return;}
       let url:URL;
       try {url=new URL(request.url ?? '/','http://localhost');}
       catch{socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');return;}
@@ -72,6 +74,7 @@ export class EventHub {
   }
 
   open(caller:Caller,link:Link,transport:Transport='relay'):{receive:(frame:unknown)=>void;alive:()=>void;disconnect:()=>void} {
+    if(this.#closing){link.close(1001,'Daemon shutdown');return {receive:()=>{},alive:()=>{},disconnect:()=>{}};}
     if(caller.scope==='mcp'||caller.scope==='bridge') {link.close(4003,'WebSocket scope denied');return {receive:()=>{},alive:()=>{},disconnect:()=>{}};}
     const bounds=this.#repo.eventBounds();
     const client:Client={link,caller,transport,topics:new Set(),cursor:bounds.lastSeq,lastSeen:Date.now(),subscribed:false,gap:false,
@@ -169,10 +172,16 @@ export class EventHub {
   closeTransport(transport:Transport):void {
     for(const client of this.#clients)if(client.transport===transport)this.#close(client,1001,'Listener disabled');
   }
-  close():void {
+  close():Promise<void> {
+    if(this.#closing)return this.#closing;
+    const {promise,resolve}=Promise.withResolvers<void>();
+    this.#closing=promise;
     clearInterval(this.#poll);clearInterval(this.#heartbeat);this.#volatile();
     for(const client of this.#clients)this.#close(client,1001,'Daemon shutdown');
-    for(const ws of this.#server.clients)ws.terminate();
-    this.#server.close();
+    for(const ws of this.#server.clients)if(ws.readyState===WebSocket.OPEN)ws.close(1001,'Daemon shutdown');
+    const deadline=setTimeout(()=>{for(const ws of this.#server.clients)ws.terminate();},1000);
+    deadline.unref();
+    this.#server.close(()=>{clearTimeout(deadline);resolve();});
+    return promise;
   }
 }

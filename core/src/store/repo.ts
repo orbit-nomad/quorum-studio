@@ -132,7 +132,8 @@ export class Repo {
   prune(now = Date.now()): void {
     const day = 86400000;
     this.transaction(() => {
-      this.run('DELETE FROM events WHERE ts<? OR seq <= (SELECT MAX(seq)-50000 FROM events)', now - 7 * day);
+      this.run('DELETE FROM events WHERE seq <= (SELECT MAX(seq)-50000 FROM events)');
+      this.run('DELETE FROM events WHERE ts<?', now - 7 * day);
       this.run('DELETE FROM idempotency WHERE created_at<?', now - day);
       this.run('DELETE FROM quota_samples WHERE sampled_at<?', now - 30 * day);
       this.run('DELETE FROM bridge_messages WHERE expires_at<?', now - day);

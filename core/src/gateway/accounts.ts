@@ -38,6 +38,7 @@ export class Accounts {
   #repo: Repo;
   #secrets: SecretStore;
   #home: string;
+  #updates=new Map<string,Promise<unknown>>();
   #secretCache=new Map<string,{value:string;expires:number}>();
   constructor(repo: Repo,secrets: SecretStore,home: string) { this.#repo=repo; this.#secrets=secrets; this.#home=home; }
 
@@ -59,14 +60,24 @@ export class Accounts {
     const row = requireValue(this.#repo.get('SELECT * FROM accounts WHERE id=?',accountId),'Account');
     return fromRow(row);
   }
-  async save(request: CreateAccountRequest | UpdateAccountRequest, accountId?: string): Promise<Account> {
-    const old = accountId ? this.get(accountId) : undefined;
+  #update<T>(accountId:string,work:()=>Promise<T>):Promise<T> {
+    const running=(this.#updates.get(accountId) ?? Promise.resolve()).catch(()=>{}).then(work);
+    this.#updates.set(accountId,running);
+    return running.finally(()=>{if(this.#updates.get(accountId)===running)this.#updates.delete(accountId);});
+  }
+
+  save(request: CreateAccountRequest | UpdateAccountRequest, accountId?: string): Promise<Account> {
+    const key=accountId ?? id('acct');
+    return this.#update(key,()=>this.#save(request,key,accountId!==undefined));
+  }
+
+  async #save(request: CreateAccountRequest | UpdateAccountRequest, accountId:string, existing:boolean):Promise<Account> {
+    const old=existing ? this.get(accountId):undefined;
     const { secret,...patch } = request;
     const now = Date.now();
     const account = {
       modelAliases:{},priority:100,enabled:true,health:'unknown',createdAt:now,balanceProbe:{kind:'none',intervalSec:300},windowLimits:[],
-      ...old,...patch,id:accountId ?? id('acct'),updatedAt:now,hasSecret:secret === undefined ? old?.hasSecret ?? false : true,
-      ...(secret ? { secretHint:'…'+secret.slice(-4) } : {}),
+      ...old,...patch,id:accountId,updatedAt:now,hasSecret:secret === undefined ? old?.hasSecret ?? false : true,
     } as Account;
     if (account.kind === 'official_cli' ? !account.cliTool : !account.dialect || account.kind === 'relay' && !account.baseUrl) throw new ApiError(422,'validation_failed','Account lacks the required CLI or API settings');
     if (account.baseUrl) {
@@ -75,7 +86,9 @@ export class Accounts {
       if (!['https:','http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new ApiError(422,'validation_failed','Invalid account endpoint');
     }
     if (secret !== undefined) {
-      if (!secret.trim() || /[\r\n\0]/.test(secret)) throw new ApiError(422,'validation_failed','Account secret is empty or contains a newline');
+      if (secret.trim().length<8 || /[\r\n\0]/.test(secret)) throw new ApiError(422,'validation_failed','Account secret must be at least 8 characters and contain no line breaks or NUL bytes');
+      if (secret.length>=12) account.secretHint='…'+secret.slice(-4);
+      else delete account.secretHint;
       await this.#secrets.set(service,account.id,secret);
       this.#secretCache.delete(account.id);
     }
@@ -86,7 +99,9 @@ export class Accounts {
     return account;
   }
 
-  async remove(accountId: string): Promise<void> {
+  remove(accountId:string):Promise<void> { return this.#update(accountId,()=>this.#remove(accountId)); }
+
+  async #remove(accountId: string): Promise<void> {
     const account = this.get(accountId);
     if (this.#repo.get("SELECT id FROM sessions WHERE account_id=? AND state IN ('running','waiting_approval')",accountId)) throw new ApiError(409,'conflict','Account is in use');
     if (account.hasSecret) await this.#secrets.delete(service,accountId);
@@ -108,13 +123,20 @@ export class Accounts {
   }
 
   async resolve(account: Account, model: string,resolveAlias=true): Promise<ResolvedAccount> {
-    const cached=this.#secretCache.get(account.id);
-    let secret=account.hasSecret && cached && cached.expires>Date.now() ? cached.value:undefined;
-    if(account.hasSecret && secret===undefined){
-      try{secret=await this.#secrets.get(service,account.id);}
-      catch{throw new ApiError(412,'precondition_failed','Account Keychain credentials are unavailable');}
-      if(secret===undefined)throw new ApiError(412,'precondition_failed','Account Keychain item was not found');
-      this.#secretCache.set(account.id,{value:secret,expires:Date.now()+600000});
+    let secret:string|undefined;
+    if(account.hasSecret){
+      const cached=this.#secretCache.get(account.id);
+      if(cached && cached.expires>Date.now() && !this.#updates.has(account.id))secret=cached.value;
+      else secret=await this.#update(account.id,async()=>{
+        const current=this.#secretCache.get(account.id);
+        if(current && current.expires>Date.now())return current.value;
+        let value:string|undefined;
+        try{value=await this.#secrets.get(service,account.id);}
+        catch{throw new ApiError(412,'precondition_failed','Account Keychain credentials are unavailable');}
+        if(value===undefined)throw new ApiError(412,'precondition_failed','Account Keychain item was not found');
+        this.#secretCache.set(account.id,{value,expires:Date.now()+600000});
+        return value;
+      });
     }
     const env: Record<string,string> = {};
     if (account.cliTool) {
@@ -130,13 +152,13 @@ export class Accounts {
     this.#repo.run('UPDATE accounts SET health=?,cooldown_until=?,updated_at=? WHERE id=?',health,resetAt ?? null,Date.now(),accountId);
   }
 
-  async test(accountId: string, probe: (account: ResolvedAccount) => Promise<boolean>): Promise<AccountTestResult> {
+  async test(accountId: string, probe: () => Promise<boolean>): Promise<AccountTestResult> {
     const started = Date.now();
     const account = this.get(accountId);
     const first = account.models[0];
     const model = first === undefined ? undefined : account.modelAliases[first] ?? first;
     try {
-      const ok = await probe(await this.resolve(account,model ?? ''));
+      const ok = await probe();
       return { ok,latencyMs:Date.now()-started,...(model ? { model } : {}),...(!ok ? { errorCode:'E_ACCOUNT_PROBE' } : {}) };
     } catch { return { ok:false,latencyMs:Date.now()-started,errorCode:'E_ACCOUNT_PROBE',message:'Account probe failed' }; }
   }

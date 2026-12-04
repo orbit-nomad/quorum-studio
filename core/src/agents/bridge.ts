@@ -24,21 +24,22 @@ export class BridgeAdapter implements AgentAdapter {
   }
   reply(request: BridgeReplyRequest): BridgeMessage {
     return this.#repo.transaction(() => {
-      const item=this.#repo.get("SELECT * FROM bridge_messages WHERE correlation_id=? AND direction='to_chatgpt' AND expires_at>?",request.correlationId,Date.now());
-      if (!item) throw new ApiError(404,'not_found','Bridge correlation expired or unknown');
       const content=tag('chatgpt',request.content);
       const existing=this.#repo.get("SELECT * FROM bridge_messages WHERE correlation_id=? AND direction='from_chatgpt'",request.correlationId);
       if (existing) {
         if (existing.content!==content) throw new ApiError(409,'conflict','Bridge correlation already has a reply');
         return message(existing);
       }
+      const item=this.#repo.get("SELECT * FROM bridge_messages WHERE correlation_id=? AND direction='to_chatgpt' AND expires_at>?",request.correlationId,Date.now());
+      if(!item)throw new ApiError(404,'not_found','Bridge correlation expired or unknown');
       const seq=this.#repo.run("INSERT INTO bridge_messages(correlation_id,direction,task_id,node_id,content,expires_at,created_at) VALUES(?,'from_chatgpt',?,?,?,?,?)",
         request.correlationId,item.task_id ?? null,item.node_id ?? null,content,item.expires_at ?? 0,Date.now()).lastInsertRowid;
       return message(this.#repo.get('SELECT * FROM bridge_messages WHERE seq=?',seq)!);
     });
   }
   async run(req: AgentRunRequest,sink: AgentEventSink,signal: AbortSignal): Promise<AgentRunResult> {
-    if (!this.#enabled) return {status:'failed',finalText:'',errorCode:'E_ADAPTER_CRASH'};
+    if(signal.aborted)return {status:'interrupted',finalText:''};
+    if (!this.#enabled) return {status:'failed',finalText:'',errorCode:'E_ADAPTER_CRASH',errorMessage:'ChatGPT bridge is disabled'};
     const now=Date.now(), expires=now+Math.min(req.timeoutMs,1800000);
     const session=this.#repo.get('SELECT task_id,node_id FROM sessions WHERE id=?',req.sessionId);
     const correlation=req.runId+'-'+crypto.randomUUID();
@@ -51,8 +52,10 @@ export class BridgeAdapter implements AgentAdapter {
         if (reply) { const text=String(reply.content); sink.delta('text',text); return {status:'completed',finalText:text}; }
         await sleep(150,undefined,{signal});
       }
-      return {status:'failed',finalText:'',errorCode:'E_TIMEOUT'};
-    } catch { return {status:'interrupted',finalText:''}; }
+      return {status:'failed',finalText:'',errorCode:'E_TIMEOUT',errorMessage:'ChatGPT did not reply before the bridge request expired'};
+    } catch {
+      return signal.aborted ? {status:'interrupted',finalText:''} : {status:'failed',finalText:'',errorCode:'E_ADAPTER_CRASH',errorMessage:'Could not process the ChatGPT bridge reply'};
+    }
     finally { this.#repo.run("UPDATE bridge_messages SET expires_at=? WHERE correlation_id=? AND direction='to_chatgpt'",Date.now(),correlation); }
   }
 }

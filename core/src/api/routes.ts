@@ -105,7 +105,7 @@ export function routes(s:Services):Route[] {
     plan.revision=saveWorkflow(repo,definition,accounts.profiles(),body.baseRevision).summary.revision;
     plan.applied=true;
     return plan;
-  },wire.DeleteNodeRequestSchema);
+  },wire.DeleteNodeRequestSchema.refine(request=>request.force!==true,{path:['force'],message:'Force cannot bypass workflow validation'}));
 
   add('GET','/tasks',approve,c=>page(engine.tasks().filter(task=>[['state',task.state],['workspaceId',task.workspaceId],['workflowId',task.workflowId]].every(([key,value])=>!c.query.has(key!)||c.query.get(key!)===value)),c.query));
   post('/tasks',c=>engine.createTask(c.body()),wire.CreateTaskRequestSchema.extend(attachments),201);
@@ -152,10 +152,13 @@ export function routes(s:Services):Route[] {
     if(body.policy?.bridge==='write'&&c.transport!=='loopback')throw new ApiError(403,'forbidden','Bridge write mode requires local confirmation');
     return engine.updateWorkspace(idParam(c),body);
   },{bodySchema:wire.UpdateWorkspaceRequestSchema});
-  post('/workspaces/:id/files/revert',c=>{
-    const {path,checkpointId}=c.body<{path:string;checkpointId:string}>();
+  const revertWorkspace:Route['handler']=c=>{
+    const {path,checkpointId}=c.body<{path?:string;checkpointId:string}>();
     return engine.revert(idParam(c),checkpointId,path);
-  },z.strictObject({path:relativePath,checkpointId:z.string()}));
+  };
+  const revertInput=z.strictObject({path:relativePath,checkpointId:z.string().min(1)});
+  post('/workspaces/:id/files/revert',revertWorkspace,revertInput);
+  post('/workspaces/:id/revert',revertWorkspace,revertInput.partial({path:true}));
   add('DELETE','/workspaces/:id',full,c=>engine.removeWorkspace(idParam(c),option(c.query,'removeWorktree',['true','false'],'false')==='true'),{status:204});
   add('GET','/workspaces/:id/diff',read,c=>git.diff(engine.workspace(idParam(c)),c.query.get('base') ?? 'HEAD',option(c.query,'format',['stat','patch'] as const,'stat'),c.query.getAll('path'),integer(c.query,'maxBytes',1,1048576,131072)));
   add('GET','/workspaces/:id/lock',read,c=>engine.workspace(idParam(c)).lock);
@@ -185,7 +188,7 @@ export function routes(s:Services):Route[] {
   },{transport:'loopback',bodySchema:jsonObject,status:201});
 
   add('GET','/quotas',approve,()=>{
-    const activeIds=new Set(engine.tasks().filter(task=>!['completed','failed','cancelled'].includes(task.state)).flatMap(task=>engine.task(task.id).nodes.flatMap(node=>node.accountId ? [node.accountId] : [])));
+    const activeIds=engine.activeQuotaAccounts();
     const all=accounts.all();
     return quotas.overview(activeIds.size ? all.filter(account=>activeIds.has(account.id)):all);
   });
@@ -196,7 +199,7 @@ export function routes(s:Services):Route[] {
   post('/quotas/refresh',c=>s.refresh(c.body<{accountIds?:string[]}>().accountIds),z.strictObject({accountIds:z.array(z.string()).optional()}),202);
   add('GET','/approvals',approve,c=>{
     const state=c.query.has('state') ? option(c.query,'state',['pending','resolved'],'pending') : undefined;
-    return page(approvals.list().filter(item=>state===undefined || (item.state==='pending')===(state==='pending')),c.query);
+    return page(approvals.list(state),c.query);
   });
   add('GET','/approvals/:id',approve,c=>approvals.get(idParam(c)));
   post('/approvals/:id/resolve',c=>approvals.resolve(idParam(c),c.body(),c.caller),wire.ResolveApprovalRequestSchema.extend({idempotencyKey:z.string().min(1).max(128)}),200,approvalWrite);

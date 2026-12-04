@@ -16,9 +16,9 @@ export function parseTailscale(raw: unknown): SyncStatus['tailscale'] {
     ...(name ? {magicDnsName:name} : {}),...(status.BackendState ? {backendState:status.BackendState} : {})};
 }
 
-export async function tailscale(): Promise<SyncStatus['tailscale']> {
+export async function tailscale(signal?:AbortSignal): Promise<SyncStatus['tailscale']> {
   for (const binary of ['tailscale','/usr/local/bin/tailscale','/Applications/Tailscale.app/Contents/MacOS/Tailscale']) {
-    try { return parseTailscale(JSON.parse((await promisify(execFile)(binary,['status','--json'],{timeout:5000})).stdout)); }
+    try { return parseTailscale(JSON.parse((await promisify(execFile)(binary,['status','--json'],{timeout:5000,killSignal:'SIGKILL',maxBuffer:262144,...(signal ? {signal} : {})})).stdout)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code!=='ENOENT') break; }
   }
   return {detected:false,ips:[]};

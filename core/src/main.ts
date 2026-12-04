@@ -98,6 +98,11 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
   let ready=false;
   const capabilities=new Set<Capability>(['worktree','relay']);
   const lifecycle=new AbortController();
+  const background=new Set<Promise<unknown>>();
+  const track=(work:Promise<unknown>)=>{
+    background.add(work);
+    void work.then(()=>background.delete(work),()=>background.delete(work));
+  };
   const engine=new Engine({repo,git,locks,accounts,quotas,adapters,approvals,tokens,home,url:()=>'http://127.0.0.1:'+port,probeQuota:key=>probe(key),contextBudgetTokens:config.contextBudgetTokens,pricing:config.pricing});
   const virtual=new Map<string,ReturnType<EventHub['open']>>();
   const disconnect=(deviceId:string)=>{virtual.get(deviceId)?.disconnect();virtual.delete(deviceId);};
@@ -164,7 +169,7 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
     if(!enabled && remote){const previous=remote;remote=undefined;hub.closeTransport('remote');await stopListener(previous);}
     if(next.lanEnabled && (!settings.lanEnabled || settings.daemonName!==next.daemonName || !bonjour.advertising))bonjour.start(next.daemonName,config.server.remotePort,identity.daemonId,tls!.certFingerprint);
     if(!next.lanEnabled)bonjour.close();
-    tail=next.tailscaleEnabled ? await tailscale():{detected:false,ips:[]};
+    tail=next.tailscaleEnabled ? await tailscale(lifecycle.signal):{detected:false,ips:[]};
     settings=next;
     if(next.relayEnabled)relay.start(next.relayUrl!);else relay.close();
     config.sync={...config.sync,...next};
@@ -172,7 +177,10 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
     return status();
   };
   const updateSync=(patch:SyncSettingsPatch)=>{
-    const pending=syncMutation.catch(()=>{}).then(()=>applySync({...settings,...patch},true));
+    const pending=syncMutation.catch(()=>{}).then(()=>{
+      lifecycle.signal.throwIfAborted();
+      return applySync({...settings,...patch},true);
+    });
     syncMutation=pending;
     return pending;
   };
@@ -220,6 +228,7 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
         const experimentTask=caller.scope==='mcp' ? caller.binding?.taskId : input.taskId ?? (caller.scope==='full' ? taskId:undefined);
         if (!experimentTask || input.taskId && input.taskId!==experimentTask) throw new ApiError(403,'forbidden','Experiment launch requires its approved task');
         research.authorize(experimentTask,ws,input);
+        if(!engine.taskPolicy(experimentTask).checkpointOn.includes('lock_transfer')) throw new ApiError(422,'validation_failed','Experiment task must enable lock_transfer checkpoints');
         const holder=caller.binding?.nodeRunId;
         if(caller.scope==='mcp' && (!holder || ws.lock.holder?.id!==holder))throw new ApiError(403,'forbidden','Experiment launch requires the workspace writer');
         const release=await locks.acquire(ws.id,{kind:holder ? 'node_run':'system',id:holder ?? 'experiment-'+request.callId},{signal});
@@ -238,18 +247,31 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
     }
   };
   const tools=new Tools(repo,approvals,key=>engine.workspace(key),execute,(binding,active)=>engine.toolApproval(binding,active));
-  const probe=async(accountId:string)=>{
+  const pendingProbes=new Map<string,Promise<boolean>>();
+  const runProbe=async(accountId:string)=>{
+    if(lifecycle.signal.aborted)return false;
     const account=accounts.get(accountId);
     const resolved=await accounts.resolve(account,account.models[0] ?? '');
+    if(lifecycle.signal.aborted)return false;
     if(account.balanceProbe.kind==='codex_app_server') {
-      const windows=await codex.limits(resolved.env);quotas.samples(account,windows);return true;
+      const windows=await codex.limits(resolved.env,lifecycle.signal);
+      if(lifecycle.signal.aborted)return false;
+      quotas.samples(account,windows);
+      return windows.length>0;
     }
     if(account.kind==='official_cli' && account.balanceProbe.kind==='none'){
       const adapter=(Object.entries(cliAdapters).find(([,tool])=>tool===account.cliTool)?.[0]) as AdapterKind|undefined;
-      return adapter ? (await adapters.available(adapter)).ok : false;
+      return adapter ? (await adapters.available(adapter,lifecycle.signal)).ok : false;
     }
     if(account.balanceProbe.kind==='none')return Boolean(resolved.secret);
-    return quotas.probe(resolved);
+    return quotas.probe(resolved,lifecycle.signal);
+  };
+  const probe=(accountId:string):Promise<boolean>=>{
+    const existing=pendingProbes.get(accountId);
+    if(existing)return existing;
+    const task=runProbe(accountId).finally(()=>pendingProbes.delete(accountId));
+    pendingProbes.set(accountId,task);
+    return task;
   };
   const polls=new Map<string,number>();
   const refresh=(ids?:string[])=>{
@@ -273,16 +295,18 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
   const server=listener(router,'loopback');
   hub.attach(server,router,'loopback');
   let timer:NodeJS.Timeout|undefined;
-  const close=async()=>{
-    if(lifecycle.signal.aborted)return;
+  let closing:Promise<void>|undefined;
+  const close=()=>closing ??= (async()=>{
     lifecycle.abort();ready=false;clearInterval(timer);
+    const requests=router.drain();
     await syncMutation.catch(()=>{});
     const sockets=Promise.allSettled([stopListener(server),...(remote ? [stopListener(remote)] : [])]);
-    await Promise.allSettled([engine.close(),research.close()]);
-    terminals.close();bonjour.close();hub.close();relay.close();
-    await sockets;
+    bonjour.close();
+    const websockets=hub.close();
+    relay.close();
+    await Promise.allSettled([requests,sockets,websockets,engine.close(),research.close(),terminals.close(),...pendingProbes.values(),...background]);
     repo.db.close();
-  };
+  })();
   try{
     await listen(server,loopbackPort,'127.0.0.1');
     port=(server.address() as {port:number}).port;
@@ -299,16 +323,16 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
     if(config.bridge.enabled)capabilities.add('bridge');
     if(process.platform==='darwin')capabilities.add('bonjour');
     for(const [name,flag] of [['git','--version'],['gh','--version'],['ssh','-V'],['tailscale','version']] as const) {
-      void exec(name,[flag],{timeout:3000}).then(()=>{if(name!=='git')capabilities.add(name);},()=>{if(name==='git')unavailable.add('git_missing');});
+      track(exec(name,[flag],{timeout:3000,signal:lifecycle.signal,killSignal:'SIGKILL',maxBuffer:65536}).then(()=>{if(name!=='git')capabilities.add(name);},()=>{if(name==='git'&&!lifecycle.signal.aborted)unavailable.add('git_missing');}));
     }
-    for(const kind of adapters.kinds())void adapters.available(kind).then(result=>{
+    for(const kind of adapters.kinds())track(adapters.available(kind,lifecycle.signal).then(result=>{
       if(!result.ok && kind!=='chatgpt_bridge')unavailable.add(kind+'_'+(result.reason ?? 'unavailable'));
-    },()=>unavailable.add(kind+'_probe_failed'));
+    },()=>unavailable.add(kind+'_probe_failed')));
     let tick=0;
     timer=setInterval(()=>{
       refresh();
       if(++tick%10===0)repo.prune();
-      if(settings.tailscaleEnabled)void tailscale().then(value=>{tail=value;});
+      if(settings.tailscaleEnabled)track(tailscale(lifecycle.signal).then(value=>{tail=value;}));
     },60000);
     timer.unref();
     return {url,server,token,repo,engine,tools,tokens,locks,git,approvals,pairing,health,status,router,close};

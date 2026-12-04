@@ -23,9 +23,9 @@ export class CliAdapter implements AgentAdapter {
     this.kind=kind;this.#command=command;this.#args=args;this.#patterns=patterns?.map(pattern=>new RegExp(pattern,'i')) ?? [cliExhaustion];
   }
 
-  async available() {
+  async available(signal?:AbortSignal) {
     try {
-      const {stdout} = await promisify(execFile)(this.#command,['--version'],{timeout:5000,maxBuffer:65536});
+      const {stdout} = await promisify(execFile)(this.#command,['--version'],{timeout:5000,maxBuffer:65536,killSignal:'SIGKILL',...(signal ? {signal} : {})});
       return { ok:true,version:stdout.trim().slice(0,200) };
     } catch (error) { return { ok:false,reason:(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'binary_missing' : 'probe_failed' }; }
   }
@@ -88,7 +88,6 @@ export class CliAdapter implements AgentAdapter {
     }
     if (signal.aborted) return {status:'interrupted',finalText:''};
     const child = spawn(this.#command,args,{cwd:req.cwd,env,detached:true});
-    if(child.pid)req.onProcess?.(child.pid);
     let finalText = '', errorText = '', structured: unknown, failed = false, exhausted = false;
     let term: NodeJS.Timeout | undefined, kill: NodeJS.Timeout | undefined;
     const send = (name: NodeJS.Signals) => { if (child.pid) try { process.kill(-child.pid,name); } catch {} };
@@ -105,8 +104,14 @@ export class CliAdapter implements AgentAdapter {
       }
     };
     signal.addEventListener('abort',interrupt,{ once:true });
+    if(signal.aborted)interrupt();
     const streams = [createInterface({input:child.stdout}),createInterface({input:child.stderr})];
-    streams[0]!.on('line',(line: string) => {
+    let outputFailed=false, missing=false;
+    const onLine=(handle:(line:string)=>void)=>(line:string)=>{
+      if(outputFailed)return;
+      try{handle(line);}catch{outputFailed=true;send('SIGKILL');}
+    };
+    streams[0]!.on('line',onLine(line=>{
       let event: Record<string,any>;
       try { event=JSON.parse(line); } catch { sink.log?.(line); detect(line); return; }
       if (!event || typeof event !== 'object') return;
@@ -122,18 +127,20 @@ export class CliAdapter implements AgentAdapter {
       const reasoning = event.event?.delta?.thinking;
       if (typeof reasoning==='string') sink.delta('reasoning',reasoning);
       if (event.type==='error') { failed=true; errorText=String(event.message ?? event.error?.message ?? ''); detect(errorText); }
-    });
-    streams[1]!.on('line',(line: string) => { sink.log?.(line); errorText=(errorText+'\n'+line).slice(-4096); detect(line); });
+    }));
+    streams[1]!.on('line',onLine(line=>{sink.log?.(line);errorText=(errorText+'\n'+line).slice(-4096);detect(line);}));
     child.stdin.on('error',() => {});
     const exit = new Promise<number>(resolve => {
-      child.once('error',error => { errorText=error.message; });
+      child.once('error',(error:NodeJS.ErrnoException)=>{missing=error.code==='ENOENT';});
       child.once('close',code => resolve(code ?? 1));
     });
-    child.stdin.end(this.kind==='claude_cli' || this.kind==='deepseek_cli' ? prompt : undefined);
     try {
+      try{if(child.pid)req.onProcess?.(child.pid);}
+      catch{outputFailed=true;send('SIGKILL');}
+      child.stdin.end(this.kind==='claude_cli'||this.kind==='deepseek_cli' ? prompt:undefined);
       const code = await exit;
       if (signal.aborted && !exhausted) return { status:'interrupted',finalText };
-      if (code || failed || exhausted) return { status:'failed',finalText,errorCode:exhausted ? 'E_QUOTA_EXHAUSTED' : /model.*not found|invalid model/i.test(errorText) ? 'E_MODEL_NOT_FOUND' : /not logged in|unauthorized/i.test(errorText) ? 'E_AUTH' : 'E_ADAPTER_CRASH',errorMessage:'Agent CLI failed' };
+      if (code || failed || exhausted || outputFailed) return { status:'failed',finalText,errorCode:exhausted ? 'E_QUOTA_EXHAUSTED' : /model.*not found|invalid model/i.test(errorText) ? 'E_MODEL_NOT_FOUND' : /not logged in|unauthorized/i.test(errorText) ? 'E_AUTH' : 'E_ADAPTER_CRASH',errorMessage:missing ? 'Agent CLI executable is unavailable' : outputFailed ? 'Could not handle agent CLI output' : 'Agent CLI exited unsuccessfully' };
       return { status:'completed',finalText,...(structured === undefined ? {} : { structured }) };
     } finally {
       signal.removeEventListener('abort',interrupt);

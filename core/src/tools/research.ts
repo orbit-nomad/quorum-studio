@@ -113,6 +113,8 @@ export class Research {
   }
 
   async launch(input: Run,ws: Workspace,checkpoint: Checkpoint,signal: AbortSignal,taskId?: string,backgroundSignal?:AbortSignal): Promise<ExperimentRun> {
+    signal=AbortSignal.any([signal,this.#abort.signal]);
+    signal.throwIfAborted();
     if (checkpoint.workspaceId!==ws.id || taskId && checkpoint.taskId!==taskId) throw new ApiError(403,'forbidden','Experiment checkpoint is outside the approved task');
     if (taskId) this.authorize(taskId,ws,input);
     for (const path of [input.configPath,input.envLockPath,input.metricsFile ?? 'metrics.json']) if (path) await workspacePath(ws.path,path);
@@ -133,6 +135,7 @@ export class Research {
       const envLock=input.envLockPath+'#sha256='+digest(await file(input.envLockPath));
       const run: ExperimentRun={runId,status:'queued',commitSha:checkpoint.sha,checkpointId:checkpoint.id,configHash,seed:input.seed,
         runtime:input.runtime as ExperimentRun['runtime'],command:input.command,envLock,metrics:{},logsPath:join(root,'run.log'),durationMs:0};
+      signal.throwIfAborted();
       const booked=this.#repo.transaction(()=>{
         const spec=taskId ? this.authorize(taskId,ws,input) : undefined;
         const previous=taskId ? this.#repo.all('SELECT body_json FROM experiment_runs WHERE task_id=?',taskId).map(row=>decode<ExperimentRun>(row.body_json)) : [];

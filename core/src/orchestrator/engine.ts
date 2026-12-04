@@ -21,7 +21,7 @@ import type {
   Access,Account,AgentProfile,Artifact,ArtifactBodies,ArtifactKind,Checkpoint,CheckpointReason,CommandResult,CreateSessionRequest,CreateTaskRequest,CreateWorkspaceRequest,
   ExhaustionSignal,JsonValue,LoopStep,MergeRequest,Message,MessagePart,NodeOverride,NodeRunSummary,NodeState,PauseReason,PlanArtifact,ReviewVerdict,
   ResumeTaskRequest,SendMessageRequest,SessionDetail,SessionSummary,TaskDetail,TaskState,TaskSummary,TestPolishReport,ToolName,
-  UpdateWorkspaceRequest,UsageTotals,VerifyResult,VerifyStep,WorkflowDefinition,WorkflowNode,Workspace,WorkspacePolicy,
+  UpdateWorkspaceRequest,UsageTotals,VerifyResult,VerifyStep,WorkflowDefinition,WorkflowNode,WorkflowPolicy,Workspace,WorkspacePolicy,
 } from '../protocol/index.ts';
 import { ArtifactBodiesSchema } from '../protocol/index.ts';
 import { planDeletion,validate,writes } from './dag.ts';
@@ -40,6 +40,8 @@ function processIdentity(pid:number):number|undefined {
     if(Number(parts?.[1])===pid && Number.isSafeInteger(start))return start;
   } catch {}
 }
+const checkpointAllowed=(policy:WorkflowPolicy,reason:CheckpointReason)=>
+  reason==='quota_pause' || reason==='pre_rollback' || policy.checkpointOn.includes(reason);
 const mcpPath=fileURLToPath(new URL('../../../mcp/src/main.ts',import.meta.url));
 export const workspacePolicy: WorkspacePolicy={bridge:'read',tools:{},allowNetwork:true,protectedPaths:['.git/**','.quorum/**','.env*']};
 
@@ -102,6 +104,8 @@ export class Engine {
   #scheduling = false;
   #toolWaiting=new Map<string,number>();
   #closing = false;
+  #taskSpecs=new Map<string,TaskSpec>();
+  #orders=new WeakMap<WorkflowDefinition,string[]>();
   #resuming=new Set<string>();
   #lifecycle = new AbortController();
   constructor(services: Services) { this.#s=services; }
@@ -156,7 +160,23 @@ export class Engine {
   }
 
   #task(key: string): Row { return requireValue(this.repo.get('SELECT * FROM tasks WHERE id=?',key),'Task'); }
-  #spec(row: Row): TaskSpec { return decode(row.overrides_json); }
+  #spec(row: Row): TaskSpec {
+    const key=String(row.id);
+    const cached=this.#taskSpecs.get(key);
+    if(cached)return cached;
+    const spec=decode<TaskSpec>(row.overrides_json);
+    if(this.#taskSpecs.size>=128)this.#taskSpecs.delete(this.#taskSpecs.keys().next().value!);
+    this.#taskSpecs.set(key,spec);
+    return spec;
+  }
+
+  #order(definition:WorkflowDefinition):string[] {
+    const cached=this.#orders.get(definition);
+    if(cached)return cached;
+    const order=validate(definition).topoOrder;
+    this.#orders.set(definition,order);
+    return order;
+  }
   #latest(key: string): NodeRunSummary[] {
     return this.repo.all(`SELECT * FROM node_runs AS n WHERE task_id=? AND n.superseded_by IS NULL AND rowid=(SELECT MAX(r.rowid) FROM node_runs r
       WHERE r.task_id=n.task_id AND r.node_id=n.node_id AND r.role IS n.role AND r.superseded_by IS NULL) ORDER BY rowid`,key).map(nodeRow);
@@ -174,14 +194,21 @@ export class Engine {
       createdAt:Number(row.created_at),updatedAt:Number(row.updated_at),...(pauseReason ? {pauseReason} : {}),
       ...(row.parent_workspace_id ? {parentWorkspaceId:String(row.parent_workspace_id)} : {}),
       ...(row.started_at ? {startedAt:Number(row.started_at)} : {}),...(row.ended_at ? {endedAt:Number(row.ended_at)} : {})};
-    const order=validate(spec.definition).topoOrder;
+    const order=this.#order(spec.definition);
     nodes.sort((a,b)=>order.indexOf(a.loopId ?? a.nodeId.split('.')[0]!)-order.indexOf(b.loopId ?? b.nodeId.split('.')[0]!));
     const latest=this.repo.get('SELECT id FROM checkpoints WHERE task_id=? ORDER BY rowid DESC LIMIT 1',key);
-    return {task,prompt:String(row.prompt),nodes,policy:spec.definition.policy,...(row.branch ? {branch:String(row.branch)} : {}),
+    return {task,prompt:String(row.prompt),nodes,policy:structuredClone(spec.definition.policy),...(row.branch ? {branch:String(row.branch)} : {}),
       ...(row.base_ref ? {baseRef:String(row.base_ref)} : {}),...(latest ? {latestCheckpointId:String(latest.id)} : {})};
   }
 
   tasks(): TaskSummary[] { return this.repo.all('SELECT id FROM tasks ORDER BY created_at DESC,id').map(row=>this.task(String(row.id)).task); }
+
+  activeQuotaAccounts():Set<string> {
+    return new Set(this.repo.all(`SELECT DISTINCT n.account_id FROM node_runs n JOIN tasks t ON t.id=n.task_id
+      WHERE t.state NOT IN ('completed','failed','cancelled') AND n.account_id IS NOT NULL AND n.superseded_by IS NULL
+        AND n.rowid=(SELECT MAX(r.rowid) FROM node_runs r WHERE r.task_id=n.task_id AND r.node_id=n.node_id
+          AND r.role IS n.role AND r.superseded_by IS NULL)`).map(row=>String(row.account_id)));
+  }
 
   #transition(key: string,to: TaskState,pauseReason?: PauseReason): TaskSummary {
     return this.repo.transaction(() => {
@@ -248,6 +275,7 @@ export class Engine {
     for (const [key,patch] of Object.entries(overrides)) if (patch.disabled) {
       const result=planDeletion(definition,key,'suggested',profiles);
       if (!result) throw new ApiError(422,'validation_failed','Unknown disabled node');
+      if (result.blocked) throw new ApiError(422,'validation_failed',result.plan.validation.issues[0]!.message);
       definition=result.definition;
     }
     for (const node of definition.nodes) {
@@ -305,13 +333,15 @@ export class Engine {
     if (active.has(task.state) || this.#running.has(key)) throw new ApiError(409,'conflict','Task is running');
     const checkpoint=this.checkpoint(checkpointId);
     if (checkpoint.taskId!==key) throw new ApiError(422,'validation_failed','Checkpoint belongs to another task');
-    return this.revert(checkpoint.workspaceId,checkpointId);
+    return this.revert(checkpoint.workspaceId,checkpointId,undefined,checkpointAllowed(this.taskPolicy(key),'manual'));
   }
 
-  async revert(workspaceId: string,checkpointId: string,path?: string): Promise<Checkpoint> {
+  taskPolicy(key:string):WorkflowPolicy {return structuredClone(this.#spec(this.#task(key)).definition.policy);}
+
+  async revert(workspaceId: string,checkpointId: string,path?: string,recordResult=true): Promise<Checkpoint> {
     const ws=this.workspace(workspaceId);
     const release=await this.#s.locks.acquire(workspaceId,{kind:'system',id:id('revert')});
-    try { return await this.#s.git.rollback(ws,this.checkpoint(checkpointId),path); }
+    try { return await this.#s.git.rollback(ws,this.checkpoint(checkpointId),path,recordResult); }
     finally { release(); }
   }
 
@@ -383,13 +413,14 @@ export class Engine {
   async #execute(ex: Execution): Promise<void> {
     const key=String(ex.row.id), signal=ex.controller.signal, {definition}=ex.spec;
     this.#transition(key,'running');
+    const order=this.#order(definition);
+    if(order.length!==definition.nodes.length)throw new RunError('E_WORKFLOW_INVALID','Pinned workflow no longer passes validation');
     ex.lanes=await this.#lanes(ex);
-    for (const ws of ex.lanes.values()) if (!this.repo.get("SELECT id FROM checkpoints WHERE task_id=? AND workspace_id=? AND reason='task_start'",key,ws.id)) {
+    for (const ws of ex.lanes.values()) if (checkpointAllowed(definition.policy,'task_start') && !this.repo.get("SELECT id FROM checkpoints WHERE task_id=? AND workspace_id=? AND reason='task_start'",key,ws.id)) {
       const release=await this.#s.locks.acquire(ws.id,{kind:'system',id:id('start'),taskId:key},{wait:true,signal});
       try { await this.#s.git.checkpoint(ws,'task_start','Task start',{taskId:key}); }
       finally { release(); }
     }
-    const order=validate(definition).topoOrder;
     const nodes=order.map(key=>definition.nodes.find(node=>node.id===key)!);
     const work=new Map<string,Promise<{nodeId:string; error?:unknown}>>();
     let failure: unknown;
@@ -462,13 +493,19 @@ export class Engine {
           let snapshot:Awaited<ReturnType<GitManager['readOnlySnapshot']>>|undefined;
           try {
             if(release)guard=await this.#s.git.protect(ws);
-            else snapshot=await this.#snapshot(ws,key);
+            else snapshot=await this.#snapshot(ws,key,signal,undefined,ex.spec.definition.policy);
             const check=await this.#verify(ex,run,ws,snapshot?.path ?? ws.path,{name:node.id,run:node.run,required:true},signal,node.env);
             await guard?.close();
             if (!check.passed) throw new RunError('E_COMMAND_FAILED');
             artifact=this.#artifact(run,'command_result',{command:check.command,exitCode:check.exitCode,durationMs:check.durationMs,outputTail:check.outputTail},true);
-            if (release) run.checkpointId=(await this.#s.git.checkpoint(ws,'node_succeeded',node.id,{taskId:key,nodeRunId:run.runId})).id;
-          } finally { try { await guard?.close(); await snapshot?.close(); } finally { release?.(); } }
+            if (release && checkpointAllowed(ex.spec.definition.policy,'node_succeeded')) run.checkpointId=(await this.#s.git.checkpoint(ws,'node_succeeded',node.id,{taskId:key,nodeRunId:run.runId})).id;
+          } finally {
+            try {
+              try {await guard?.close();}
+              finally {if(release && signal.aborted)await this.#interruptedCheckpoint(ex,run,ws);}
+              await snapshot?.close();
+            } finally {release?.();}
+          }
         } else {
           artifact=await this.#step(ex,node,run,ws,{...node,kind:node.output});
           if (artifact.kind==='review_verdict') {
@@ -501,9 +538,23 @@ export class Engine {
     }
   }
 
-  async #snapshot(ws: Workspace,key: string) {
-    const row=requireValue(this.repo.get('SELECT * FROM checkpoints WHERE task_id=? AND workspace_id=? ORDER BY rowid DESC LIMIT 1',key,ws.id),'Snapshot checkpoint');
-    return this.#s.git.readOnlySnapshot(ws,checkpointFrom(row));
+  async #snapshot(ws:Workspace,taskId:string|undefined,signal:AbortSignal,holderId?:string,policy?:WorkflowPolicy) {
+    const reusable:CheckpointReason[]=['task_start','lock_transfer','node_succeeded','loop_iteration'];
+    if(taskId && policy && reusable.every(reason=>checkpointAllowed(policy,reason))){
+      const row=this.repo.get('SELECT * FROM checkpoints WHERE task_id=? AND workspace_id=? ORDER BY rowid DESC LIMIT 1',taskId,ws.id);
+      if(row)return this.#s.git.readOnlySnapshot(ws,checkpointFrom(row));
+    }
+    const release=await this.#s.locks.acquire(ws.id,{kind:holderId ? 'node_run':'system',id:holderId ?? id('read'),...(taskId ? {taskId} : {})},{wait:true,signal});
+    try {
+      signal.throwIfAborted();
+      return await this.#s.git.readOnlySnapshot(ws);
+    } finally { release(); }
+  }
+
+  async #interruptedCheckpoint(ex:Execution,run:NodeRunSummary,ws:Workspace):Promise<void>{
+    const reason:CheckpointReason=this.#task(run.taskId).pause_reason==='quota_exhausted' ? 'quota_pause':'manual';
+    if(checkpointAllowed(ex.spec.definition.policy,reason))run.checkpointId=(await this.#s.git.checkpoint(ws,reason,'Interrupted '+run.nodeId,
+      {taskId:run.taskId,nodeRunId:run.runId})).id;
   }
 
   async #gate(run: NodeRunSummary,ws: Workspace,title: string,summary: string,signal: AbortSignal,risk: 'low'|'medium'|'high'='medium',loop = false) {
@@ -557,9 +608,9 @@ export class Engine {
     try {
       if (access==='write') {
         release=await this.#s.locks.acquire(ws.id,{kind:'node_run',id:run.runId,taskId:key,nodeId:node.id,agentId:profile.id},{wait:true,signal});
-        before=await this.#s.git.checkpoint(ws,'lock_transfer','Before '+node.id,{taskId:key,nodeRunId:run.runId});
+        if(checkpointAllowed(policy,'lock_transfer'))before=await this.#s.git.checkpoint(ws,'lock_transfer','Before '+node.id,{taskId:key,nodeRunId:run.runId});
         guard=await this.#s.git.protect(ws);
-      } else if (access==='read') snapshot=await this.#snapshot(ws,key);
+      } else if (access==='read') snapshot=await this.#snapshot(ws,key,signal,undefined,ex.spec.definition.policy);
       const cwd=access==='none' ? join(this.#s.home,'scratch',run.runId) : snapshot?.path ?? ws.path;
       if (access==='none') await mkdir(cwd,{recursive:true,mode:0o700});
       const context={task:{title:String(ex.row.title),prompt:String(ex.row.prompt)},inputs:this.#inputs(key,node),workspace:{path:cwd},node:{id:node.id},...(loop ? {loop} : {})};
@@ -636,8 +687,8 @@ export class Engine {
         checks.push(await this.#verify(ex,run,ws,cwd,verify,signal));
       }
       await guard?.close();
-      if (release && before) {
-        const reason=run.role ? 'loop_iteration':'node_succeeded';
+      const reason=run.role ? 'loop_iteration':'node_succeeded';
+      if (release && checkpointAllowed(policy,reason)) {
         after=await this.#s.git.checkpoint(ws,reason,run.role==='checker' ? 'checker-edits' : node.id,{taskId:key,nodeRunId:run.runId});
         run.checkpointId=after.id;
       }
@@ -672,10 +723,7 @@ export class Engine {
       try {
         try { await guard?.close(); }
         finally {
-          if (release && signal.aborted) {
-            const reason: CheckpointReason=this.#task(key).pause_reason==='quota_exhausted' ? 'quota_pause':'manual';
-            run.checkpointId=(await this.#s.git.checkpoint(ws,reason,'Interrupted '+node.id,{taskId:key,nodeRunId:run.runId})).id;
-          }
+          if(release && signal.aborted)await this.#interruptedCheckpoint(ex,run,ws);
           await snapshot?.close();
         }
       } finally { release?.(); }
@@ -898,6 +946,7 @@ export class Engine {
   sessions(): SessionSummary[] { return this.repo.all('SELECT id FROM sessions ORDER BY created_at DESC,id').map(row=>this.session(String(row.id)).session); }
 
   async createSession(request: CreateSessionRequest,holderId?:string): Promise<SessionDetail> {
+    this.#requireRunning();
     const profile=structuredClone(requireValue(this.#s.accounts.profiles().get(request.agentId),'Agent'));
     if (request.mount!=='none' && !request.workspaceId) throw new ApiError(422,'validation_failed','A mounted session requires a workspace');
     const ws=request.workspaceId ? this.workspace(request.workspaceId) : undefined;
@@ -906,11 +955,15 @@ export class Engine {
     if (request.accountId) profile.accountPool=[request.accountId];
     const adapter=await this.#adapter(profile);
     const account=this.#s.accounts.candidates(profile,profile.model,adapter.kind)[0];
+    this.#requireRunning();
     if (!account && (profile.accountPool.length || adapter.kind.endsWith('_api'))) throw new ApiError(422,'validation_failed','No account serves the exact model');
     if(account)profile.model=account.modelAliases[profile.model] ?? profile.model;
     const session=this.#createSession(profile,adapter.kind,request.mount,request.title ?? profile.displayName,ws?.id,undefined,undefined,account?.id);
     if (request.reasoningEffort) this.repo.run('UPDATE sessions SET reasoning_effort=? WHERE id=?',request.reasoningEffort,session.id);
-    if (request.initialMessage) await this.message(session.id,{text:request.initialMessage,attachments:[]});
+    if (request.initialMessage) {
+      try{await this.message(session.id,{text:request.initialMessage,attachments:[]},holderId);}
+      catch(error){this.repo.run('DELETE FROM sessions WHERE id=?',session.id);throw error;}
+    }
     return this.session(session.id);
   }
 
@@ -919,10 +972,11 @@ export class Engine {
   }
 
   async message(key: string,request: SendMessageRequest,holderId?: string,externalSignal?: AbortSignal,wait=true): Promise<Message> {
+    this.#requireRunning();
     const {session}=this.session(key);
     if (!['idle','failed','paused'].includes(session.state) || this.#turns.has(key)) throw new ApiError(409,'conflict','Session is busy or closed');
     const controller=new AbortController();
-    const signal=externalSignal ? AbortSignal.any([controller.signal,externalSignal]) : controller.signal;
+    const signal=AbortSignal.any([controller.signal,this.#lifecycle.signal,...(externalSignal ? [externalSignal] : [])]);
     const profile=structuredClone(requireValue(this.#s.accounts.profiles().get(session.agentId),'Agent'));
     profile.model=session.model;
     const effort=this.repo.get('SELECT reasoning_effort FROM sessions WHERE id=?',key)?.reasoning_effort as AgentProfile['reasoningEffort'];
@@ -934,25 +988,26 @@ export class Engine {
       if (this.#preempt(saved,98)) throw new ApiError(429,'quota_exhausted','Session account quota exhausted',{accountId:saved.id,...(saved.cooldownUntil ? {resetAt:saved.cooldownUntil} : {})});
       account=await this.#s.accounts.resolve(saved,session.model,false);
     }
+    this.#requireRunning();
     if (this.#turns.has(key) || this.session(key).session.state==='closed') throw new ApiError(409,'conflict','Session is busy or closed');
     this.repo.run("UPDATE sessions SET state='running' WHERE id=?",key);
     let release: (()=>void)|undefined;
     try {
       if (ws && session.mount==='write') release=await this.#s.locks.acquire(ws.id,{kind:holderId ? 'node_run':'session',id:holderId ?? key},{signal});
-    } catch (error) { this.repo.run("UPDATE sessions SET state='idle' WHERE id=?",key); throw error; }
+      this.#requireRunning();
+    } catch (error) { release?.();this.repo.run("UPDATE sessions SET state='idle' WHERE id=? AND state='running'",key); throw error; }
     const stored=this.#user(key,request.text);
     const done=(async () => {
       let snapshot: Awaited<ReturnType<GitManager['readOnlySnapshot']>>|undefined;
       let guard:ProtectedWorkspace|undefined;
       try {
-        const before=ws && session.mount!=='none' ? await this.#s.git.checkpoint(ws,'manual','Session baseline') : undefined;
         if (ws && release) guard=await this.#s.git.protect(ws);
-        if (ws && before && session.mount==='read') snapshot=await this.#s.git.readOnlySnapshot(ws,before);
+        if (ws && session.mount==='read') snapshot=await this.#snapshot(ws,session.taskId,signal,holderId);
         const cwd=session.mount==='none' ? join(this.#s.home,'scratch',key) : snapshot?.path ?? ws!.path;
         if (session.mount==='none') await mkdir(cwd,{recursive:true,mode:0o700});
         const content=request.attachments.length ? request.text+'\n\nAttachments:\n'+canonical(request.attachments) : request.text;
         const turn=await this.#turn(session,profile,cwd,content,'You are a Quorum session agent.',3600000,signal,{runId:id('nrun'),tools:[],resume:true,stored:true,...(account ? {account} : {})});
-        if (ws && release && before) {
+        if (ws && release) {
           await guard?.close();
           await this.#s.git.checkpoint(ws,turn.exhaustion ? 'quota_pause':'node_succeeded','Session checkpoint');
         }
@@ -1134,7 +1189,7 @@ export class Engine {
     const held:(()=>void)[]=[];
     try {
       for (const point of points) held.push(await this.#s.locks.acquire(point.workspaceId,{kind:'system',id:id('rewind'),taskId:key}));
-      for (const point of points) await this.#s.git.rollback(this.workspace(point.workspaceId),point);
+      for (const point of points) await this.#s.git.rollback(this.workspace(point.workspaceId),point,undefined,checkpointAllowed(definition.policy,'manual'));
       this.repo.transaction(()=>{
         const latest=this.#latest(key).filter(run=>!run.role && definition.nodes.some(node=>node.id===run.nodeId));
         const invalid=new Set(latest.filter(run=>{
@@ -1154,7 +1209,7 @@ export class Engine {
 
   #descendants(definition:WorkflowDefinition,roots:Set<string>):Set<string> {
     const changed=new Set(roots);
-    for (const key of validate(definition).topoOrder) if (definition.nodes.find(node=>node.id===key)?.needs.some(dep=>changed.has(dep))) changed.add(key);
+    for (const key of this.#order(definition)) if (definition.nodes.find(node=>node.id===key)?.needs.some(dep=>changed.has(dep))) changed.add(key);
     return changed;
   }
 
@@ -1292,10 +1347,19 @@ export class Engine {
     this.schedule();
   }
 
+  #requireRunning():void {
+    if(this.#closing)throw new ApiError(503,'unavailable','Daemon is shutting down');
+  }
+
   async close(): Promise<void> {
     this.#closing=true;
     this.#lifecycle.abort();
-    const ids=[...this.#running.keys()];
-    await Promise.allSettled([...ids.map(key=>this.pause(key)),...[...this.#turns.values()].map(turn=>{ turn.controller.abort('shutdown'); return turn.done; })]);
+    const tasks=[...this.#running];
+    const closingTasks=tasks.map(async ([key,run])=>{
+      try{await this.pause(key);}
+      finally{run.controller.abort('shutdown');await run.done;}
+    });
+    const closingTurns=[...this.#turns.values()].map(turn=>{turn.controller.abort('shutdown');return turn.done;});
+    await Promise.allSettled([...closingTasks,...closingTurns]);
   }
 }
