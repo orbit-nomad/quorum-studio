@@ -1,7 +1,7 @@
 import QuorumKit
 import SwiftUI
 
-// MARK: - Circular Quota Ring Gauge (Supports Percentage or Agent Symbol for Edge HUD)
+// MARK: - Circular Quota Ring Gauge (Supports Percentage or Provider Symbol for Edge HUD)
 
 public struct QuotaRingGauge: View {
     @Environment(\.colorScheme) private var scheme
@@ -10,25 +10,29 @@ public struct QuotaRingGauge: View {
     public let size: CGFloat
     public let lineWidth: CGFloat
     public let centerSymbol: String?
+    public let showRemaining: Bool
 
     public init(
         snapshot: QuotaSnapshot,
         size: CGFloat = 34,
         lineWidth: CGFloat = 3.5,
-        centerSymbol: String? = nil
+        centerSymbol: String? = nil,
+        showRemaining: Bool = false
     ) {
         self.snapshot = snapshot
         self.size = size
         self.lineWidth = lineWidth
         self.centerSymbol = centerSymbol
+        self.showRemaining = showRemaining
     }
 
     public var body: some View {
-        let ratio = min(max((snapshot.usedPercent ?? 0) / 100.0, 0), 1)
+        let pctValue: Double? = snapshot.usedPercent.map { showRemaining ? max(0, 100 - $0) : $0 }
+        let ratio = min(max((pctValue ?? 0) / 100.0, 0), 1)
         let color = QuorumTheme.severityColor(snapshot.severity, scheme: scheme)
         ZStack {
             Circle()
-                .stroke(color.opacity(0.18), lineWidth: lineWidth)
+                .stroke(color.opacity(0.20), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: ratio)
                 .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
@@ -38,8 +42,8 @@ public struct QuotaRingGauge: View {
                 Image(systemName: centerSymbol)
                     .font(.system(size: max(10, size * 0.34), weight: .semibold))
                     .foregroundStyle(QuorumTheme.inkPrimary(scheme))
-            } else if let pct = snapshot.usedPercent {
-                Text("\(Int(pct.rounded()))")
+            } else if let pctValue {
+                Text("\(Int(pctValue.rounded()))")
                     .font(.system(size: max(9, size * 0.28), weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(QuorumTheme.inkPrimary(scheme))
@@ -50,35 +54,46 @@ public struct QuotaRingGauge: View {
             }
         }
         .frame(width: size, height: size)
-        .accessibilityLabel("\(snapshot.label), \(Int((snapshot.usedPercent ?? 0).rounded())) percent used")
+        .accessibilityLabel("\(snapshot.label), \(Int((pctValue ?? 0).rounded())) percent \(showRemaining ? "left" : "used")")
     }
 }
 
-// MARK: - Horizontal Quota Row (Sidebar, HUD & Accounts)
+// MARK: - Horizontal Quota Row (Sidebar, HUD & Lists — Powered by CodexBarProgressBar)
 
 public struct QuotaBarRow: View {
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let snapshot: QuotaSnapshot
     public let showBurnRate: Bool
+    public let showRemaining: Bool
 
-    public init(snapshot: QuotaSnapshot, showBurnRate: Bool = false) {
+    public init(snapshot: QuotaSnapshot, showBurnRate: Bool = false, showRemaining: Bool = true) {
         self.snapshot = snapshot
         self.showBurnRate = showBurnRate
+        self.showRemaining = showRemaining
     }
 
     public var body: some View {
-        let color = QuorumTheme.severityColor(snapshot.severity, scheme: scheme)
-        let pct = min(max(snapshot.usedPercent ?? 0, 0), 100)
+        let sevColor = QuorumTheme.severityColor(snapshot.severity, scheme: scheme)
+        let providerTint = QuorumTheme.providerColor(snapshot.provider, scheme: scheme)
+        let primaryWindow = snapshot.windows.first
+        let used = snapshot.usedPercent ?? primaryWindow?.usedPercent ?? 0
+        let displayPct = showRemaining ? max(0, 100 - used) : used
+        let pacePct = primaryWindow?.pacePercent.map { showRemaining ? max(0, 100 - $0) : $0 }
+        let barTint = snapshot.severity == .green ? providerTint : sevColor
+
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(color)
-                    .frame(width: 7, height: 7)
+                ProviderMarkBadge(provider: snapshot.provider, isSelected: false, size: 17)
                 Text(snapshot.label)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QuorumTheme.inkPrimary(scheme))
                     .lineLimit(1)
+                if let primaryWindow {
+                    Text(primaryWindow.displayTitle)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(QuorumTheme.inkTertiary(scheme))
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 4)
                 if showBurnRate, let burn = snapshot.burnRate {
                     Text("\(Int(burn.tokensPerMin)) tok/m")
@@ -91,29 +106,27 @@ public struct QuotaBarRow: View {
                         .monospacedDigit()
                         .foregroundStyle(QuorumTheme.inkPrimary(scheme))
                 } else {
-                    Text("\(Int(pct.rounded()))%")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    Text("\(Int(displayPct.rounded()))% \(showRemaining ? "left" : "used")")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(color)
+                        .foregroundStyle(barTint)
                 }
             }
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(QuorumTheme.rimBorder(scheme))
-                    Capsule()
-                        .fill(color)
-                        .frame(width: max(4, proxy.size.width * (pct / 100.0)))
-                        .animation(QuorumTheme.uiSpring(reduceMotion: reduceMotion), value: pct)
-                }
-            }
-            .frame(height: 4)
+            CodexBarProgressBar(
+                percent: displayPct,
+                tint: barTint,
+                pacePercent: pacePct,
+                paceStatus: primaryWindow?.paceStatus,
+                warningMarkerPercent: showRemaining ? 15 : 85,
+                height: 5,
+                accessibilityLabel: snapshot.label
+            )
         }
         .padding(.vertical, 2)
     }
 }
 
-// MARK: - Agent Badge Pill
+// MARK: - Agent Badge Pill (Liquid Glass Tinted Capsule)
 
 public struct AgentBadgePill: View {
     @Environment(\.colorScheme) private var scheme
@@ -141,10 +154,9 @@ public struct AgentBadgePill: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(tint.opacity(scheme == .dark ? 0.14 : 0.10), in: Capsule())
-        .overlay(Capsule().stroke(tint.opacity(0.28), lineWidth: 0.75))
+        .quorumGlass(.tinted(tint), in: Capsule())
     }
 }
 
@@ -175,13 +187,13 @@ public struct HudStatusChip: View {
                 .font(.system(size: 11, weight: .semibold))
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.14), in: Capsule())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3.5)
+        .quorumGlass(.tinted(color), in: Capsule())
     }
 }
 
-// MARK: - Inline Approval Banner
+// MARK: - Inline Approval Banner (Liquid Glass Interactive Card + Glass Buttons)
 
 public struct ApprovalActionBanner: View {
     @Environment(\.colorScheme) private var scheme
@@ -219,51 +231,49 @@ public struct ApprovalActionBanner: View {
                 Text(cmd)
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(QuorumTheme.inkPrimary(scheme))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(QuorumTheme.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: 8))
+                    .background(QuorumTheme.surfaceSubtle(scheme).opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            HStack(spacing: 8) {
-                Button(role: .destructive) {
-                    onDecision(.deny)
-                } label: {
-                    Label("Deny", systemImage: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: compact ? .infinity : nil)
-                }
-                .buttonStyle(.bordered)
-                .tint(QuorumTheme.severityColor(.red, scheme: scheme))
-
-                Spacer(minLength: 4)
-
-                if approval.allowAlways && !compact {
-                    Button {
-                        onDecision(.alwaysAllow)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button(role: .destructive) {
+                        onDecision(.deny)
                     } label: {
-                        Text("Allow for Workspace")
-                            .font(.system(size: 12, weight: .medium))
+                        Label("Deny", systemImage: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(maxWidth: compact ? .infinity : nil)
                     }
-                    .buttonStyle(.bordered)
-                }
+                    .buttonStyle(.glass)
+                    .tint(QuorumTheme.severityColor(.red, scheme: scheme))
 
-                Button {
-                    onDecision(.allowOnce)
-                } label: {
-                    Label("Allow Once", systemImage: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: compact ? .infinity : nil)
+                    Spacer(minLength: 4)
+
+                    if approval.allowAlways && !compact {
+                        Button {
+                            onDecision(.alwaysAllow)
+                        } label: {
+                            Text("Allow for Workspace")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(.glass)
+                    }
+
+                    Button {
+                        onDecision(.allowOnce)
+                    } label: {
+                        Label("Allow Once", systemImage: "checkmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(maxWidth: compact ? .infinity : nil)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(QuorumTheme.severityColor(.green, scheme: scheme))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(QuorumTheme.severityColor(.green, scheme: scheme))
             }
         }
-        .padding(compact ? 10 : 14)
-        .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(warningColor.opacity(0.48), lineWidth: 1)
-        )
+        .padding(compact ? 11 : 15)
+        .quorumGlassCard(.tinted(warningColor), cornerRadius: 16)
     }
 }
 
@@ -306,14 +316,13 @@ public struct QuotaPausedCard: View {
                 }
                 Spacer()
                 Button("Resume After Refill", action: onResume)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .tint(red)
                     .controlSize(.small)
             }
         }
-        .padding(12)
-        .background(red.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(red.opacity(0.4), lineWidth: 1))
+        .padding(13)
+        .quorumGlassCard(.tinted(red), cornerRadius: 16)
     }
 }
 
@@ -369,7 +378,8 @@ public struct UnifiedDiffCard: View {
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(QuorumTheme.inkSecondary(scheme))
                         }
-                        .buttonStyle(QuorumPressButtonStyle())
+                        .buttonStyle(.glass)
+                        .controlSize(.mini)
                         .help("Revert \(file.path)")
                     }
                 }
@@ -390,8 +400,8 @@ public struct UnifiedDiffCard: View {
                     }
                 }
                 .padding(.vertical, 6)
-                .background(QuorumTheme.canvas(scheme), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75))
+                .background(QuorumTheme.canvas(scheme).opacity(0.82), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75))
             }
         }
     }
@@ -426,8 +436,8 @@ public struct TokenSparklineBars: View {
         let peak = max(values.max() ?? 1, 1)
         HStack(alignment: .bottom, spacing: 3) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, val in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(tint.opacity(0.32 + 0.68 * (val / peak)))
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(tint.opacity(0.30 + 0.70 * (val / peak)))
                     .frame(maxWidth: .infinity, minHeight: 3, maxHeight: max(3, CGFloat(val / peak) * 26))
             }
         }
@@ -435,7 +445,7 @@ public struct TokenSparklineBars: View {
     }
 }
 
-// MARK: - Non-Blocking Floating Feedback Toast (Sonner / Apple Style)
+// MARK: - Non-Blocking Floating Liquid Glass Feedback Toast
 
 public struct QuorumToastPill: View {
     @Environment(\.colorScheme) private var scheme
@@ -456,10 +466,8 @@ public struct QuorumToastPill: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QuorumTheme.inkPrimary(scheme))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().stroke(QuorumTheme.rimBorder(scheme), lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 9)
+        .quorumGlass(.regular, in: Capsule())
     }
 }

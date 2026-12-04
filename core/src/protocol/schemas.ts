@@ -165,7 +165,8 @@ export const CreateTerminalRequestSchema = z.strictObject({ "command": z.array(z
 
 export const TerminalInfoSchema = z.strictObject({ "id": z.string(), "workspaceId": z.string(), "taskId": z.string().optional(), "command": z.array(z.string()), "cols": z.int(), "rows": z.int(), "pty": z.boolean(), "state": z.enum(['running', 'exited']), "exitCode": z.int().optional(), "createdAt": EpochMsSchema });
 
-export const ProviderSchema = z.enum(['openai', 'anthropic', 'google', 'deepseek', 'openrouter', 'custom']);
+export const ProviderSchema = z.enum(['openai', 'anthropic', 'google', 'deepseek', 'openrouter', 'custom',
+  'gemini', 'copilot', 'cursor', 'antigravity', 'kimi', 'minimax', 'zai', 'vertexai', 'ollama']);
 
 export const AccountKindSchema = z.enum(['official_cli', 'official_api', 'relay']);
 
@@ -173,7 +174,8 @@ export const ApiDialectSchema = z.enum(['openai', 'anthropic', 'gemini']);
 
 export const CliToolSchema = z.enum(['codex', 'claude', 'gemini', 'agy', 'deepseek']);
 
-export const BalanceProbeKindSchema = z.enum(['none', 'openai_billing', 'newapi_user', 'litellm_key', 'openrouter_key', 'deepseek_balance', 'codex_app_server', 'custom_json']);
+export const BalanceProbeKindSchema = z.enum(['none', 'openai_billing', 'newapi_user', 'litellm_key', 'openrouter_key', 'deepseek_balance', 'codex_app_server', 'custom_json',
+  'gemini_oauth', 'claude_oauth', 'codex_oauth', 'antigravity_local', 'copilot_api', 'cursor_api', 'kimi_api', 'minimax_api', 'zai_api']);
 
 export const BalanceProbeSchema = z.strictObject({ "kind": BalanceProbeKindSchema, "url": z.string().optional(), "remainingPath": z.string().optional(), "totalPath": z.string().optional(), "usedPath": z.string().optional(), "unit": z.enum(['usd', 'cny', 'credits', 'tokens', 'percent']).optional(), "intervalSec": z.int() });
 
@@ -191,13 +193,19 @@ export const UpdateAccountRequestSchema = z.strictObject({ "label": z.string().o
 
 export const SeveritySchema = z.enum(['green', 'yellow', 'red', 'gray']);
 
-export const QuotaSourceSchema = z.enum(['balance_api', 'rate_limit_headers', 'cli_status', 'ledger_estimate']);
+export const QuotaSourceSchema = z.enum(['balance_api', 'rate_limit_headers', 'cli_status', 'ledger_estimate', 'oauth_api', 'local_probe']);
 
-export const QuotaWindowSchema = z.strictObject({ "window": QuotaWindowKindSchema, "label": z.string().optional(), "usedPercent": z.number().min(0).max(100), "resetAt": EpochMsSchema.optional(), "source": QuotaSourceSchema });
+export const QuotaPaceStatusSchema = z.enum(['behind', 'on_track', 'ahead', 'deficit']);
+export const QuotaWindowSchema = z.strictObject({ "window": QuotaWindowKindSchema, "label": z.string().optional(), "usedPercent": z.number().min(0).max(100), "resetAt": EpochMsSchema.optional(), "source": QuotaSourceSchema,
+  windowMinutes: z.number().positive().optional(), resetDescription: z.string().optional(), modelId: z.string().optional(), pacePercent: z.number().min(0).max(100).optional(), paceStatus: QuotaPaceStatusSchema.optional() });
 
 export const MoneySchema = z.strictObject({ "amount": z.number(), "currency": z.enum(['USD', 'CNY', 'credits']) });
 
-export const QuotaSnapshotSchema = z.strictObject({ "accountId": z.string(), "provider": ProviderSchema, "label": z.string(), "usedPercent": z.number().min(0).max(100).optional(), "severity": SeveritySchema, "exhausted": z.boolean(), "windows": z.array(QuotaWindowSchema), "balance": MoneySchema.optional(), "burnRate": z.strictObject({ "tokensPerMin": z.number(), "costUsdPerHour": z.number().optional() }).optional(), "projectedExhaustAt": EpochMsSchema.optional(), "primarySource": QuotaSourceSchema, "confidence": z.enum(['exact', 'high', 'estimate']), "sampledAt": EpochMsSchema, "staleAt": EpochMsSchema });
+export const QuotaSnapshotSchema = z.strictObject({ "accountId": z.string(), "provider": ProviderSchema, "label": z.string(), "usedPercent": z.number().min(0).max(100).optional(), "severity": SeveritySchema, "exhausted": z.boolean(), "windows": z.array(QuotaWindowSchema), "balance": MoneySchema.optional(), "burnRate": z.strictObject({ "tokensPerMin": z.number(), "costUsdPerHour": z.number().optional() }).optional(), "projectedExhaustAt": EpochMsSchema.optional(), "primarySource": QuotaSourceSchema, "confidence": z.enum(['exact', 'high', 'estimate']), "sampledAt": EpochMsSchema, "staleAt": EpochMsSchema,
+  identity: z.strictObject({ accountEmail: z.string().optional(), organization: z.string().optional(), plan: z.string().optional(), loginMethod: z.string().optional() }).optional(),
+  credits: z.strictObject({ remaining: z.number().optional(), limit: z.number().optional(), unit: z.string().optional(), unlimited: z.boolean().optional() }).optional(),
+  providerStatus: z.strictObject({ indicator: z.enum(['operational', 'degraded', 'outage', 'unknown']), description: z.string().optional(), updatedAt: EpochMsSchema.optional() }).optional(),
+  sourceLabel: z.string().optional(), error: z.string().optional() });
 
 export const AccountTestResultSchema = z.strictObject({ "ok": z.boolean(), "latencyMs": z.int(), "model": z.string().optional(), "errorCode": z.string().optional(), "message": z.string().optional(), "quota": QuotaSnapshotSchema.optional() });
 

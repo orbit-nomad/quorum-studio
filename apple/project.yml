@@ -2,10 +2,10 @@ name: QuorumStudio
 options:
   bundleIdPrefix: studio.quorum
   deploymentTarget:
-    macOS: "14.0"
-    iOS: "17.0"
-    watchOS: "10.0"
-  xcodeVersion: "16.0"
+    macOS: "26.0"
+    iOS: "26.0"
+    watchOS: "26.0"
+  xcodeVersion: "26.0"
 
 packages:
   QuorumStudioLocal:

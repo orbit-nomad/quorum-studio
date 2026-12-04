@@ -46,18 +46,18 @@ public struct CommandPaletteView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(QuorumTheme.inkSecondary(scheme))
-                TextField("Jump to session, switch mode, open HUD or pipeline…", text: $paletteState.query)
+                    .foregroundStyle(QuorumTheme.accent(scheme))
+                TextField("Jump to session, switch mode, inspect Gemini/Codex quotas…", text: $paletteState.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                 Button("Esc") { dismiss() }
                     .font(.system(size: 11, design: .monospaced))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(QuorumTheme.inkTertiary(scheme))
+                    .buttonStyle(.glass)
+                    .controlSize(.mini)
             }
             .padding(14)
-
-            Divider().opacity(0.4)
+            .quorumGlassCard(.regular, cornerRadius: 14)
+            .padding(12)
 
             List(filteredItems) { item in
                 Button {
@@ -67,8 +67,8 @@ public struct CommandPaletteView: View {
                     HStack(spacing: 10) {
                         Image(systemName: item.icon)
                             .foregroundStyle(QuorumTheme.accent(scheme))
-                            .frame(width: 20)
-                        VStack(alignment: .leading, spacing: 1) {
+                            .frame(width: 22)
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(item.title)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(QuorumTheme.inkPrimary(scheme))
@@ -78,13 +78,15 @@ public struct CommandPaletteView: View {
                         }
                         Spacer()
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                 }
                 .buttonStyle(.plain)
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .quorumScrollEdgeRefraction()
         }
-        .background(QuorumTheme.surfaceElevated(scheme))
+        .background(QuorumAmbientBackdrop())
     }
 
     private var allItems: [ActionItem] {
@@ -98,9 +100,12 @@ public struct CommandPaletteView: View {
             ActionItem(id: "mode_parallel", title: "Switch to Parallel Git Worktrees", subtitle: "Independent multi-AI coding lanes", icon: "arrow.triangle.branch") {
                 store.selectedMode = .parallelWorktree
             },
+            ActionItem(id: "quotas_refresh", title: "Refresh All Multi-AI Quotas (CodexBar)", subtitle: "Probe Gemini, Codex, Claude, Antigravity, DeepSeek & Copilot", icon: "gauge.with.dots.needle.67percent") {
+                Task { await store.refreshMultiAIQuotas() }
+            },
             ActionItem(id: "pipeline", title: "Customize Multi-Agent Pipeline", subtitle: "Edit, reorder, or delete AI nodes with DAG validation", icon: "point.3.connected.trianglepath.dotted", perform: onOpenPipeline),
-            ActionItem(id: "accounts", title: "Manage Accounts, Relays & Tailscale Sync", subtitle: "Multi-account failover, balances, and remote pairing", icon: "person.2.badge.key", perform: onOpenAccounts),
-            ActionItem(id: "hud", title: "Toggle Floating Notch / Edge HUD", subtitle: "Show or hide the always-on-top quota & approval pill", icon: "macwindow.on.rectangle", perform: onToggleHUD)
+            ActionItem(id: "accounts", title: "Open Multi-AI Quotas, Relays & Tailscale Sync", subtitle: "Live balances, pace markers, multi-account failover & pairing", icon: "person.2.badge.key", perform: onOpenAccounts),
+            ActionItem(id: "hud", title: "Toggle Floating Liquid Glass HUD", subtitle: "Show or hide the always-on-top Notch / Edge quota & approval pill", icon: "macwindow.on.rectangle", perform: onToggleHUD)
         ]
         for task in store.tasks {
             items.append(ActionItem(id: "task:\(task.id)", title: task.title, subtitle: "Task · \(task.hudStatus.rawValue)", icon: "checklist") {

@@ -56,21 +56,21 @@ public final class NotchPanelController {
 
         switch placementMode {
         case .notch:
-            targetSize = expanded ? NSSize(width: 380, height: 320) : NSSize(width: 248, height: 36)
+            targetSize = expanded ? NSSize(width: 404, height: 396) : NSSize(width: 268, height: 38)
             origin = NSPoint(
                 x: frame.midX - targetSize.width / 2,
-                y: frame.maxY - targetSize.height - 4
+                y: frame.maxY - targetSize.height - 6
             )
         case .leftEdge:
-            targetSize = expanded ? NSSize(width: 340, height: 340) : NSSize(width: 58, height: 220)
+            targetSize = expanded ? NSSize(width: 388, height: 408) : NSSize(width: 64, height: 244)
             origin = NSPoint(
-                x: visible.minX + 6,
+                x: visible.minX + 8,
                 y: visible.midY - targetSize.height / 2
             )
         case .rightEdge:
-            targetSize = expanded ? NSSize(width: 340, height: 340) : NSSize(width: 58, height: 220)
+            targetSize = expanded ? NSSize(width: 388, height: 408) : NSSize(width: 64, height: 244)
             origin = NSPoint(
-                x: visible.maxX - targetSize.width - 6,
+                x: visible.maxX - targetSize.width - 8,
                 y: visible.midY - targetSize.height / 2
             )
         }
@@ -83,7 +83,7 @@ public final class NotchPanelController {
     }
 
     private func createPanel() {
-        let initialRect = NSRect(x: 400, y: 800, width: 248, height: 36)
+        let initialRect = NSRect(x: 400, y: 800, width: 268, height: 38)
         let panel = NSPanel(
             contentRect: initialRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -112,7 +112,10 @@ public final class NotchPanelController {
             },
             onJumpToWorkbench: onJumpToWorkbench
         )
-        panel.contentView = NSHostingView(rootView: rootView)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        panel.contentView = hostingView
         self.panel = panel
     }
 }

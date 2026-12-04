@@ -45,7 +45,7 @@ public struct NewTaskSheet: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
             }
 
             Picker("Execution Mode", selection: $state.mode) {
@@ -99,11 +99,14 @@ public struct NewTaskSheet: View {
                     TextEditor(text: $state.prompt)
                         .font(.system(size: 13))
                         .frame(minHeight: 110)
-                        .padding(6)
-                        .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 1))
+                        .padding(8)
+                        .scrollContentBackground(.hidden)
+                        .background(QuorumTheme.surfaceElevated(scheme).opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 1))
                 }
             }
+            .padding(14)
+            .quorumGlassCard(.regular, cornerRadius: 16)
 
             if let errorText = state.errorText {
                 Text(errorText)
@@ -122,12 +125,12 @@ public struct NewTaskSheet: View {
                     Label(state.mode == .single ? "Start Session" : "Launch Pipeline", systemImage: "play.fill")
                         .font(.system(size: 12.5, weight: .semibold))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .disabled(state.isSubmitting || state.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)
-        .background(QuorumTheme.canvas(scheme))
+        .background(QuorumAmbientBackdrop())
         .onAppear {
             state.mode = store.selectedMode
             if state.workspaceId.isEmpty {

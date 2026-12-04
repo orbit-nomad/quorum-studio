@@ -52,6 +52,9 @@ public final class QuorumAppStore {
     public var activeDeletionPlan: NodeDeletionPlan?
     public var strictPauseOnQuotaExhausted: Bool = true
     public var activeQuotaPauseAlert: QuotaExhaustedPayload?
+    public var quotaDisplayRemaining: Bool = true
+    public var selectedQuotaAccountId: String?
+    public var isRefreshingQuotas: Bool = false
 
     // Selection state
     public var selectedMode: WorkflowMode = .serialShared
@@ -97,6 +100,13 @@ public final class QuorumAppStore {
             return match
         }
         return sessions.first
+    }
+
+    public var selectedQuotaSnapshot: QuotaSnapshot? {
+        if let selectedQuotaAccountId, let match = quotaOverview.items.first(where: { $0.accountId == selectedQuotaAccountId }) {
+            return match
+        }
+        return quotaOverview.items.first
     }
 
     // MARK: - Connection & Sync
@@ -152,7 +162,12 @@ public final class QuorumAppStore {
             async let sessionsReq = apiClient.listSessions()
             async let workspacesReq = apiClient.listWorkspaces()
             async let accountsReq = apiClient.listAccounts()
-            async let quotasReq = apiClient.getQuotas()
+            async let quotasReq: QuotaOverview = {
+                if let providers = try? await apiClient.getProviderQuotas(), !providers.items.isEmpty {
+                    return providers
+                }
+                return try await apiClient.getQuotas(includeDiscovered: true)
+            }()
             async let approvalsReq = apiClient.listApprovals()
             async let syncReq = apiClient.getSyncStatus()
 
@@ -173,6 +188,7 @@ public final class QuorumAppStore {
             if selectedTaskId == nil { selectedTaskId = tasks.first?.id }
             if selectedSessionId == nil { selectedSessionId = sessions.first?.id }
             if selectedWorkspaceId == nil { selectedWorkspaceId = workspaces.first?.id }
+            if selectedQuotaAccountId == nil { selectedQuotaAccountId = quotaOverview.items.first?.accountId }
 
             if let wfId = workflows.first(where: { $0.id == "default-six-agent" })?.id ?? workflows.first?.id {
                 self.activeWorkflowDoc = try? await apiClient.getWorkflow(id: wfId)
@@ -186,6 +202,29 @@ public final class QuorumAppStore {
             if let wid = selectedWorkspaceId {
                 self.activeDiff = try? await apiClient.workspaceDiff(workspaceId: wid)
             }
+        } catch {
+            self.lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshMultiAIQuotas() async {
+        isRefreshingQuotas = true
+        defer { isRefreshingQuotas = false }
+        guard connectionState.isLive else {
+            lastSyncedAt = Date()
+            return
+        }
+        do {
+            try? await apiClient.refreshQuotas(includeDiscovered: true)
+            if let providers = try? await apiClient.getProviderQuotas(refresh: true) {
+                self.quotaOverview = providers
+            } else {
+                self.quotaOverview = try await apiClient.getQuotas(includeDiscovered: true)
+            }
+            if selectedQuotaAccountId == nil || !quotaOverview.items.contains(where: { $0.accountId == selectedQuotaAccountId }) {
+                selectedQuotaAccountId = quotaOverview.items.first?.accountId
+            }
+            self.lastSyncedAt = Date()
         } catch {
             self.lastErrorMessage = error.localizedDescription
         }
@@ -670,47 +709,114 @@ public final class QuorumAppStore {
         ]
 
         self.accounts = [
-            Account(id: "acct_codex_1", label: "Codex Plus (Primary)", provider: .openai, kind: .officialCli, cliTool: .codex, models: ["gpt-6.2-sol"], priority: 10, hasSecret: true, secretHint: "…9f2a", balanceProbe: .init(kind: .codexAppServer), health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
-            Account(id: "acct_claude_relay", label: "Micu Relay (Opus 5.5)", provider: .anthropic, kind: .relay, dialect: .anthropic, baseUrl: "https://relay.example/v1", models: ["claude-opus-5-5"], priority: 10, hasSecret: true, secretHint: "…wrPo", balanceProbe: .init(kind: .newapiUser, unit: .usd), health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
+            Account(id: "acct_codex_1", label: "Codex Plus (Primary)", provider: .openai, kind: .officialCli, cliTool: .codex, models: ["gpt-6.2-sol"], priority: 10, hasSecret: true, secretHint: "…9f2a", balanceProbe: .init(kind: .codexOauth), health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
+            Account(id: "acct_gemini_1", label: "Gemini CLI (Google One AI Pro)", provider: .gemini, kind: .officialCli, cliTool: .gemini, models: ["gemini-3.1-pro", "gemini-3.1-flash", "gemini-2.5-flash-lite"], priority: 10, hasSecret: true, secretHint: "…gpro", balanceProbe: .init(kind: .geminiOauth), health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
+            Account(id: "acct_claude_relay", label: "Claude Code (Max + Relay)", provider: .anthropic, kind: .officialCli, cliTool: .claude, models: ["claude-opus-5-5", "claude-sonnet-5"], priority: 10, hasSecret: true, secretHint: "…wrPo", balanceProbe: .init(kind: .claudeOauth), health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
+            Account(id: "acct_agy_1", label: "Antigravity (Primary)", provider: .antigravity, kind: .officialCli, cliTool: .agy, models: ["gemini-4-neon"], priority: 10, hasSecret: true, secretHint: "…jason", balanceProbe: .init(kind: .antigravityLocal), health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
             Account(id: "acct_ds_1", label: "DeepSeek Official", provider: .deepseek, kind: .officialApi, dialect: .openai, models: ["deepseek-v4.1-flash"], priority: 10, hasSecret: true, secretHint: "…4c1e", balanceProbe: .init(kind: .deepseekBalance, unit: .cny), health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
-            Account(id: "acct_agy_1", label: "Antigravity (Primary)", provider: .google, kind: .officialCli, cliTool: .agy, models: ["gemini-4-neon"], priority: 10, hasSecret: true, secretHint: "…jason", health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
-            Account(id: "acct_agy_2", label: "Antigravity (Failover #2)", provider: .google, kind: .officialCli, cliTool: .agy, models: ["gemini-4-neon"], priority: 20, hasSecret: true, secretHint: "…noat", health: .healthy, createdAt: now - 86_400_000, updatedAt: now)
+            Account(id: "acct_copilot_1", label: "GitHub Copilot Pro", provider: .copilot, kind: .officialApi, dialect: .openai, models: ["gpt-6.2-sol"], priority: 20, hasSecret: true, secretHint: "…ghp9", balanceProbe: .init(kind: .copilotApi), health: .healthy, createdAt: now - 86_400_000, updatedAt: now),
+            Account(id: "acct_openrouter_1", label: "OpenRouter Credits", provider: .openrouter, kind: .relay, dialect: .openai, baseUrl: "https://openrouter.ai/api/v1", models: ["anthropic/claude-opus-5-5", "google/gemini-3.1-pro"], priority: 30, hasSecret: true, secretHint: "…or88", balanceProbe: .init(kind: .openrouterKey, unit: .usd), health: .healthy, createdAt: now - 86_400_000, updatedAt: now)
         ]
 
         let qCodex = QuotaSnapshot(
-            accountId: "acct_codex_1", provider: .openai, label: "Codex · GPT-6.2 Sol",
-            usedPercent: 64, severity: .green, exhausted: false,
-            windows: [QuotaWindow(window: .h5, label: "5h session", usedPercent: 64, resetAt: now + 9_600_000, source: .cliStatus), QuotaWindow(window: .d7, label: "Weekly", usedPercent: 26, resetAt: now + 432_000_000, source: .cliStatus)],
+            accountId: "acct_codex_1", provider: .openai, label: "Codex",
+            usedPercent: 36, severity: .green, exhausted: false,
+            windows: [
+                QuotaWindow(window: .h5, label: "Session (5h)", usedPercent: 36, resetAt: now + 9_600_000, source: .oauthApi, windowMinutes: 300, resetDescription: "Resets in 2h 40m", modelId: "gpt-6.2-sol", pacePercent: 46, paceStatus: .behind),
+                QuotaWindow(window: .d7, label: "Weekly", usedPercent: 28, resetAt: now + 432_000_000, source: .oauthApi, windowMinutes: 10080, resetDescription: "Resets in 5d 0h", pacePercent: 30, paceStatus: .onTrack)
+            ],
             burnRate: BurnRate(tokensPerMin: 2_840, costUsdPerHour: 1.42),
-            primarySource: .cliStatus, confidence: .exact, sampledAt: now, staleAt: now + 300_000
+            primarySource: .oauthApi, confidence: .exact, sampledAt: now, staleAt: now + 300_000,
+            identity: QuotaIdentity(accountEmail: "dev@orbit-nomad.io", plan: "Plus", loginMethod: "OAuth"),
+            credits: QuotaCredits(remaining: 42.5, limit: 100, unit: "credits", unlimited: false),
+            providerStatus: ProviderHealthStatus(indicator: .operational, description: "All systems operational"),
+            sourceLabel: "oauth-api"
+        )
+        let qGemini = QuotaSnapshot(
+            accountId: "acct_gemini_1", provider: .gemini, label: "Gemini",
+            usedPercent: 24, severity: .green, exhausted: false,
+            windows: [
+                QuotaWindow(window: .h24, label: "Pro", usedPercent: 24, resetAt: now + 52_800_000, source: .oauthApi, windowMinutes: 1440, resetDescription: "Resets in 14h 40m", modelId: "gemini-3.1-pro", pacePercent: 39, paceStatus: .behind),
+                QuotaWindow(window: .h24, label: "Flash", usedPercent: 11, resetAt: now + 52_800_000, source: .oauthApi, windowMinutes: 1440, resetDescription: "Resets in 14h 40m", modelId: "gemini-3.1-flash", pacePercent: 39, paceStatus: .behind),
+                QuotaWindow(window: .h24, label: "Flash Lite", usedPercent: 4, resetAt: now + 52_800_000, source: .oauthApi, windowMinutes: 1440, resetDescription: "Resets in 14h 40m", modelId: "gemini-2.5-flash-lite", pacePercent: 39, paceStatus: .behind)
+            ],
+            burnRate: BurnRate(tokensPerMin: 1_650),
+            primarySource: .oauthApi, confidence: .exact, sampledAt: now, staleAt: now + 300_000,
+            identity: QuotaIdentity(accountEmail: "dev@orbit-nomad.io", plan: "Google One AI Pro", loginMethod: "Google OAuth"),
+            providerStatus: ProviderHealthStatus(indicator: .operational, description: "Gemini Code Assist healthy"),
+            sourceLabel: "oauth-api"
         )
         let qClaude = QuotaSnapshot(
-            accountId: "acct_claude_relay", provider: .anthropic, label: "Claude · Opus 5.5 Relay",
+            accountId: "acct_claude_relay", provider: .anthropic, label: "Claude",
             usedPercent: 78, severity: .yellow, exhausted: false,
-            windows: [QuotaWindow(window: .h24, label: "24h budget", usedPercent: 78, resetAt: now + 21_600_000, source: .balanceApi)],
+            windows: [
+                QuotaWindow(window: .h5, label: "Session (5h)", usedPercent: 78, resetAt: now + 6_300_000, source: .oauthApi, windowMinutes: 300, resetDescription: "Resets in 1h 45m", modelId: "claude-opus-5-5", pacePercent: 65, paceStatus: .ahead),
+                QuotaWindow(window: .d7, label: "Weekly", usedPercent: 48, resetAt: now + 288_000_000, source: .oauthApi, windowMinutes: 10080, resetDescription: "Resets in 3d 8h", pacePercent: 52, paceStatus: .onTrack),
+                QuotaWindow(window: .d7, label: "Opus", usedPercent: 62, resetAt: now + 288_000_000, source: .oauthApi, windowMinutes: 10080, resetDescription: "Resets in 3d 8h", modelId: "claude-opus-5-5", pacePercent: 52, paceStatus: .ahead)
+            ],
             balance: Money(amount: 14.82, currency: .usd),
             burnRate: BurnRate(tokensPerMin: 1_920, costUsdPerHour: 2.15),
-            primarySource: .balanceApi, confidence: .exact, sampledAt: now, staleAt: now + 300_000
-        )
-        let qDeepSeek = QuotaSnapshot(
-            accountId: "acct_ds_1", provider: .deepseek, label: "DeepSeek · V4.1 Flash",
-            usedPercent: 18, severity: .green, exhausted: false,
-            windows: [QuotaWindow(window: .d30, label: "Monthly", usedPercent: 18, source: .balanceApi)],
-            balance: Money(amount: 128.40, currency: .cny),
-            burnRate: BurnRate(tokensPerMin: 3_410, costUsdPerHour: 0.14),
-            primarySource: .balanceApi, confidence: .exact, sampledAt: now, staleAt: now + 300_000
+            primarySource: .oauthApi, confidence: .exact, sampledAt: now, staleAt: now + 300_000,
+            identity: QuotaIdentity(accountEmail: "dev@orbit-nomad.io", plan: "Max 5x", loginMethod: "OAuth"),
+            providerStatus: ProviderHealthStatus(indicator: .operational),
+            sourceLabel: "oauth-api"
         )
         let qAgy = QuotaSnapshot(
-            accountId: "acct_agy_1", provider: .google, label: "Antigravity · Gemini 4 Neon",
+            accountId: "acct_agy_1", provider: .antigravity, label: "Antigravity",
             usedPercent: 42, severity: .green, exhausted: false,
-            windows: [QuotaWindow(window: .h5, label: "5h window", usedPercent: 42, resetAt: now + 12_000_000, source: .ledgerEstimate)],
+            windows: [
+                QuotaWindow(window: .h5, label: "Gemini 4 Neon", usedPercent: 42, resetAt: now + 12_000_000, source: .localProbe, windowMinutes: 300, resetDescription: "Resets in 3h 20m", modelId: "gemini-4-neon", pacePercent: 34, paceStatus: .onTrack),
+                QuotaWindow(window: .h5, label: "Claude Pool", usedPercent: 19, resetAt: now + 12_000_000, source: .localProbe, windowMinutes: 300, resetDescription: "Resets in 3h 20m", pacePercent: 34, paceStatus: .behind)
+            ],
             burnRate: BurnRate(tokensPerMin: 2_150),
-            primarySource: .ledgerEstimate, confidence: .high, sampledAt: now, staleAt: now + 300_000
+            primarySource: .localProbe, confidence: .exact, sampledAt: now, staleAt: now + 300_000,
+            identity: QuotaIdentity(accountEmail: "dev@orbit-nomad.io", plan: "Pro", loginMethod: "Local Probe"),
+            providerStatus: ProviderHealthStatus(indicator: .operational),
+            sourceLabel: "local-probe"
+        )
+        let qDeepSeek = QuotaSnapshot(
+            accountId: "acct_ds_1", provider: .deepseek, label: "DeepSeek",
+            usedPercent: 18, severity: .green, exhausted: false,
+            windows: [
+                QuotaWindow(window: .d30, label: "Monthly Balance", usedPercent: 18, source: .balanceApi, resetDescription: "Pay-as-you-go")
+            ],
+            balance: Money(amount: 128.40, currency: .cny),
+            burnRate: BurnRate(tokensPerMin: 3_410, costUsdPerHour: 0.14),
+            primarySource: .balanceApi, confidence: .exact, sampledAt: now, staleAt: now + 300_000,
+            identity: QuotaIdentity(plan: "API Balance"),
+            providerStatus: ProviderHealthStatus(indicator: .operational),
+            sourceLabel: "balance-api"
+        )
+        let qCopilot = QuotaSnapshot(
+            accountId: "acct_copilot_1", provider: .copilot, label: "Copilot",
+            usedPercent: 31, severity: .green, exhausted: false,
+            windows: [
+                QuotaWindow(window: .d30, label: "Premium Requests", usedPercent: 31, resetAt: now + 1_036_800_000, source: .balanceApi, windowMinutes: 43200, resetDescription: "Resets in 12d", pacePercent: 60, paceStatus: .behind),
+                QuotaWindow(window: .d30, label: "Chat", usedPercent: 12, resetAt: now + 1_036_800_000, source: .balanceApi, windowMinutes: 43200, resetDescription: "Resets in 12d", pacePercent: 60, paceStatus: .behind)
+            ],
+            primarySource: .balanceApi, confidence: .exact, sampledAt: now, staleAt: now + 300_000,
+            identity: QuotaIdentity(accountEmail: "orbit-nomad", plan: "Copilot Pro"),
+            providerStatus: ProviderHealthStatus(indicator: .operational),
+            sourceLabel: "copilot-api"
+        )
+        let qOpenRouter = QuotaSnapshot(
+            accountId: "acct_openrouter_1", provider: .openrouter, label: "OpenRouter",
+            usedPercent: 45, severity: .green, exhausted: false,
+            windows: [
+                QuotaWindow(window: .billingPeriod, label: "Credit Limit", usedPercent: 45, source: .balanceApi, resetDescription: "$27.50 remaining")
+            ],
+            balance: Money(amount: 27.50, currency: .usd),
+            burnRate: BurnRate(tokensPerMin: 980, costUsdPerHour: 0.48),
+            primarySource: .balanceApi, confidence: .exact, sampledAt: now, staleAt: now + 300_000,
+            identity: QuotaIdentity(plan: "Credits"),
+            providerStatus: ProviderHealthStatus(indicator: .operational),
+            sourceLabel: "openrouter-key"
         )
         self.quotaOverview = QuotaOverview(
-            items: [qCodex, qClaude, qDeepSeek, qAgy],
+            items: [qCodex, qGemini, qClaude, qAgy, qDeepSeek, qCopilot, qOpenRouter],
             overall: .init(severity: .yellow, maxUsedPercent: 78, accountId: qClaude.accountId)
         )
+        self.selectedQuotaAccountId = qGemini.accountId
 
         self.activeDiff = WorkspaceDiff(
             workspaceId: wsMain.id, base: "b52aef0", head: "worktree",

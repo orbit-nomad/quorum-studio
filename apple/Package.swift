@@ -4,9 +4,9 @@ import PackageDescription
 let package = Package(
     name: "QuorumStudio",
     platforms: [
-        .macOS(.v14),
-        .iOS(.v17),
-        .watchOS(.v10)
+        .macOS(.v26),
+        .iOS(.v26),
+        .watchOS(.v26)
     ],
     products: [
         .library(name: "QuorumKit", targets: ["QuorumKit"]),

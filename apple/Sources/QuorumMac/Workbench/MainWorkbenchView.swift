@@ -5,10 +5,21 @@ import SwiftUI
 
 public enum InspectorTab: String, CaseIterable, Identifiable {
     case tasks = "Tasks"
+    case quotas = "Quotas"
     case changes = "Changes"
     case terminal = "Terminal"
     case research = "Research"
     public var id: String { rawValue }
+
+    public var symbol: String {
+        switch self {
+        case .tasks: "checklist"
+        case .quotas: "gauge.with.dots.needle.67percent"
+        case .changes: "doc.badge.gearshape"
+        case .terminal: "terminal"
+        case .research: "book.closed"
+        }
+    }
 }
 
 @MainActor
@@ -22,6 +33,7 @@ public final class WorkbenchUIState {
     public var showNewTaskSheet: Bool = false
     public var inspectedPipelineNodeId: String?
     public var composerText: String = ""
+    public var searchQuery: String = ""
     public var selectedTargetAgent: String = "codex"
     public var showBurnRatesInDock: Bool = false
     public var toastMessage: String?
@@ -39,9 +51,12 @@ public final class WorkbenchUIState {
     }
 }
 
+/// Primary macOS 26 workbench built on native `NavigationSplitView`, `.inspector(isPresented:)`,
+/// `.searchable`, `ToolbarSpacer`, `GlassEffectContainer`, and Apple Liquid Glass materials.
 public struct MainWorkbenchView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pipelineNamespace
 
     @Bindable public var store: QuorumAppStore
     @Bindable public var ui: WorkbenchUIState
@@ -56,20 +71,31 @@ public struct MainWorkbenchView: View {
     public var body: some View {
         NavigationSplitView {
             leftRail
-                .navigationSplitViewColumnWidth(min: 244, ideal: 268, max: 310)
+                .navigationSplitViewColumnWidth(min: 256, ideal: 282, max: 326)
         } detail: {
-            HSplitView {
-                centerStage
-                    .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-                if ui.showInspector {
-                    rightInspector
-                        .frame(minWidth: 300, idealWidth: 350, maxWidth: 440, maxHeight: .infinity)
-                }
-            }
-            .background(QuorumTheme.canvas(scheme))
+            centerStage
+                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                .background(QuorumAmbientBackdrop())
         }
+        .inspector(isPresented: $ui.showInspector) {
+            rightInspector
+                .inspectorColumnWidth(min: 312, ideal: 364, max: 460)
+        }
+        .searchable(text: $ui.searchQuery, placement: .toolbar, prompt: "Filter sessions, pipelines, or providers…")
         .toolbar {
-            ToolbarItemGroup(placement: .automatic) {
+            ToolbarItem(placement: .navigation) {
+                Picker("Execution Mode", selection: $store.selectedMode) {
+                    Text("Single").tag(WorkflowMode.single)
+                    Text("Serial").tag(WorkflowMode.serialShared)
+                    Text("Parallel").tag(WorkflowMode.parallelWorktree)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 224)
+            }
+
+            ToolbarSpacer(.flexible)
+
+            ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     ui.showNewTaskSheet = true
                 } label: {
@@ -87,15 +113,19 @@ public struct MainWorkbenchView: View {
                 Button {
                     ui.showAccountsSheet.toggle()
                 } label: {
-                    Label("Accounts & Sync", systemImage: "person.2.badge.key")
+                    Label("Quotas & Accounts", systemImage: "gauge.with.dots.needle.67percent")
                 }
-                .help("Accounts, API Relays, Quotas & Tailscale/Relay Sync")
+                .help("Multi-AI Quotas (CodexBar), Accounts & Sync")
 
                 Button(action: onToggleHUD) {
                     Label("Floating HUD", systemImage: "macwindow.on.rectangle")
                 }
                 .help("Toggle Notch / Edge Quota HUD (⌘⇧H)")
+            }
 
+            ToolbarSpacer(.fixed)
+
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     withAnimation(QuorumTheme.uiSpring(reduceMotion: reduceMotion)) {
                         ui.showInspector.toggle()
@@ -110,15 +140,15 @@ public struct MainWorkbenchView: View {
             NewTaskSheet(store: store) { message in
                 ui.showToast(message)
             }
-            .frame(width: 560, height: 420)
+            .frame(width: 580, height: 440)
         }
         .sheet(isPresented: $ui.showPipelineEditor) {
             PipelineEditorView(store: store)
-                .frame(minWidth: 760, minHeight: 540)
+                .frame(minWidth: 780, minHeight: 560)
         }
         .sheet(isPresented: $ui.showAccountsSheet) {
             AccountsAndSyncSheet(store: store)
-                .frame(minWidth: 720, minHeight: 580)
+                .frame(minWidth: 820, minHeight: 620)
         }
         .sheet(isPresented: $ui.showCommandPalette) {
             CommandPaletteView(
@@ -127,12 +157,12 @@ public struct MainWorkbenchView: View {
                 onOpenAccounts: { ui.showAccountsSheet = true },
                 onToggleHUD: onToggleHUD
             )
-            .frame(width: 520, height: 380)
+            .frame(width: 540, height: 400)
         }
         .overlay(alignment: .bottom) {
             if let toast = ui.toastMessage {
                 QuorumToastPill(message: toast)
-                    .padding(.bottom, 76)
+                    .padding(.bottom, 86)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -155,54 +185,48 @@ public struct MainWorkbenchView: View {
         }
     }
 
-    // MARK: - Left Rail
+    // MARK: - Left Sidebar (Native macOS 26 Liquid Glass Sidebar + CodexBar Live Quota Dock)
 
     private var leftRail: some View {
         VStack(spacing: 0) {
-            // Connection & Mode Header
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(store.connectionState.isLive
-                              ? QuorumTheme.severityColor(.green, scheme: scheme)
-                              : QuorumTheme.severityColor(.yellow, scheme: scheme))
-                        .frame(width: 8, height: 8)
-                    Text(store.connectionState.label)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(QuorumTheme.inkSecondary(scheme))
-                        .lineLimit(1)
-                    Spacer()
-                    Button {
-                        Task { await store.connect() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11))
+            // Daemon Connection Status Pill
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(store.connectionState.isLive
+                          ? QuorumTheme.severityColor(.green, scheme: scheme)
+                          : QuorumTheme.severityColor(.yellow, scheme: scheme))
+                    .frame(width: 8, height: 8)
+                Text(store.connectionState.label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    Task {
+                        await store.connect()
+                        await store.refreshMultiAIQuotas()
                     }
-                    .buttonStyle(.plain)
-                    .help("Reconnect / Refresh Daemon")
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
                 }
-
-                Picker("Mode", selection: $store.selectedMode) {
-                    Text("Single").tag(WorkflowMode.single)
-                    Text("Serial").tag(WorkflowMode.serialShared)
-                    Text("Parallel").tag(WorkflowMode.parallelWorktree)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .buttonStyle(.glass)
+                .controlSize(.mini)
+                .help("Reconnect & Refresh Multi-AI Quotas")
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
 
-            Divider().opacity(0.4)
-
-            // Sessions & Workspaces List
+            // Native Sidebar List
             List {
                 if store.selectedMode == .single {
                     Section("Single-Agent Sessions") {
-                        ForEach(store.sessions) { session in
+                        ForEach(filteredSessions) { session in
+                            let selected = store.selectedSessionId == session.id
                             Button {
                                 store.selectedSessionId = session.id
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: 5) {
                                     HStack {
                                         Text(session.title)
                                             .font(.system(size: 12.5, weight: .semibold))
@@ -217,7 +241,12 @@ public struct MainWorkbenchView: View {
                                             .foregroundStyle(QuorumTheme.inkTertiary(scheme))
                                     }
                                 }
-                                .padding(.vertical, 3)
+                                .padding(.vertical, 4)
+                                .padding(.horizontal, 4)
+                                .background(
+                                    selected ? QuorumTheme.accent(scheme).opacity(0.12) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -225,6 +254,7 @@ public struct MainWorkbenchView: View {
                 } else {
                     Section(store.selectedMode == .serialShared ? "Serial · Shared Workspace" : "Parallel · Git Worktrees") {
                         ForEach(filteredTasks) { task in
+                            let selected = store.selectedTaskId == task.id
                             Button {
                                 store.selectedTaskId = task.id
                                 store.selectedWorkspaceId = task.workspaceId
@@ -252,7 +282,12 @@ public struct MainWorkbenchView: View {
                                         }
                                     }
                                 }
-                                .padding(.vertical, 4)
+                                .padding(.vertical, 5)
+                                .padding(.horizontal, 4)
+                                .background(
+                                    selected ? QuorumTheme.accent(scheme).opacity(0.12) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -261,9 +296,9 @@ public struct MainWorkbenchView: View {
 
                 Section("Workspaces") {
                     ForEach(store.workspaces) { ws in
-                        HStack(spacing: 6) {
+                        HStack(spacing: 7) {
                             Image(systemName: ws.kind == .worktree ? "arrow.triangle.branch" : "folder")
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(QuorumTheme.accent(scheme))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(ws.name)
@@ -290,236 +325,269 @@ public struct MainWorkbenchView: View {
                 }
             }
             .listStyle(.sidebar)
+            .quorumScrollEdgeRefraction()
 
-            Divider().opacity(0.4)
-
-            // Bottom Live Quota Dock (agent-hud-open inspired)
+            // Floating Liquid Glass Multi-AI Quota Dock (CodexBar-Inspired)
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Live Quotas")
+                HStack(spacing: 6) {
+                    Label("Multi-AI Quotas", systemImage: "gauge.with.dots.needle.67percent")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                        .foregroundStyle(QuorumTheme.inkPrimary(scheme))
                     Spacer()
-                    Button(ui.showBurnRatesInDock ? "Usage" : "Burn") {
+                    Button(store.quotaDisplayRemaining ? "Left" : "Used") {
                         withAnimation(QuorumTheme.uiSpring(reduceMotion: reduceMotion)) {
-                            ui.showBurnRatesInDock.toggle()
+                            store.quotaDisplayRemaining.toggle()
                         }
                     }
-                    .font(.system(size: 10.5, weight: .medium))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(QuorumTheme.accent(scheme))
+                    .font(.system(size: 10, weight: .semibold))
+                    .buttonStyle(.glass)
+                    .controlSize(.mini)
 
                     Button {
-                        ui.showAccountsSheet = true
+                        ui.inspectorTab = .quotas
+                        ui.showInspector = true
                     } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 11))
-                            .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 10.5))
                     }
-                    .buttonStyle(.plain)
-                    .help("Manage Accounts & API Relays")
+                    .buttonStyle(.glass)
+                    .controlSize(.mini)
+                    .help("Open Multi-AI Quota Inspector")
                 }
 
-                ForEach(store.quotaOverview.items) { snap in
-                    QuotaBarRow(snapshot: snap, showBurnRate: ui.showBurnRatesInDock)
+                ForEach(store.quotaOverview.items.prefix(5)) { snap in
+                    Button {
+                        store.selectedQuotaAccountId = snap.accountId
+                        ui.inspectorTab = .quotas
+                        withAnimation(QuorumTheme.uiSpring(reduceMotion: reduceMotion)) {
+                            ui.showInspector = true
+                        }
+                    } label: {
+                        QuotaBarRow(
+                            snapshot: snap,
+                            showBurnRate: ui.showBurnRatesInDock,
+                            showRemaining: store.quotaDisplayRemaining
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(12)
-            .background(QuorumTheme.surfaceElevated(scheme).opacity(0.65))
+            .quorumGlassCard(.regular, cornerRadius: 16)
+            .padding(10)
         }
     }
 
     private var filteredTasks: [TaskSummary] {
-        let matches = store.tasks.filter { $0.mode == store.selectedMode }
-        return matches.isEmpty ? store.tasks : matches
+        let modeMatches = store.tasks.filter { $0.mode == store.selectedMode }
+        let base = modeMatches.isEmpty ? store.tasks : modeMatches
+        let q = ui.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return base }
+        return base.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.workflowId.localizedCaseInsensitiveContains(q) }
     }
 
-    // MARK: - Center Stage
+    private var filteredSessions: [SessionSummary] {
+        let q = ui.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.sessions }
+        return store.sessions.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.agentId.localizedCaseInsensitiveContains(q) }
+    }
+
+    // MARK: - Center Stage (Content Behind Floating Liquid Glass Chrome)
 
     private var centerStage: some View {
-        VStack(spacing: 0) {
-            // Top Mode & Write-Lock Bar
-            modeStatusBar
-            Divider().opacity(0.35)
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                modeStatusBar
 
-            // Interactive Pipeline Strip (for Serial / Parallel multi-agent modes)
-            if store.selectedMode != .single, let doc = store.activeWorkflowDoc {
-                pipelineStrip(doc: doc)
-                Divider().opacity(0.35)
-            }
-
-            // Quota Hard-Pause Alert (if triggered)
-            if let alert = store.activeQuotaPauseAlert {
-                QuotaPausedCard(alert: alert) {
-                    store.activeQuotaPauseAlert = nil
-                    Task { await store.togglePauseActiveTask() }
+                if store.selectedMode != .single, let doc = store.activeWorkflowDoc {
+                    pipelineStrip(doc: doc)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-            }
 
-            // Conversation & Execution Stream
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if let task = store.activeTask, store.selectedMode != .single {
-                        HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(task.title)
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .tracking(-0.3)
-                                    .foregroundStyle(QuorumTheme.inkPrimary(scheme))
-                                Text("Workflow: \(task.workflowId) · \(task.mode == .serialShared ? "Shared Workspace (Serial Writes)" : "Isolated Git Worktree")")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                if let alert = store.activeQuotaPauseAlert {
+                    QuotaPausedCard(alert: alert) {
+                        store.activeQuotaPauseAlert = nil
+                        Task { await store.togglePauseActiveTask() }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                }
+
+                // Conversation & Execution Stream
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if let task = store.activeTask, store.selectedMode != .single {
+                            HStack(alignment: .center, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(task.title)
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .tracking(-0.3)
+                                        .foregroundStyle(QuorumTheme.inkPrimary(scheme))
+                                    Text("Workflow: \(task.workflowId) · \(task.mode == .serialShared ? "Shared Workspace (Serial Writes)" : "Isolated Git Worktree")")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                                }
+                                Spacer()
+                                HudStatusChip(status: task.hudStatus)
                             }
-                            Spacer()
-                            HudStatusChip(status: task.hudStatus)
+                            .padding(.bottom, 4)
                         }
-                        .padding(.bottom, 4)
-                    }
 
-                    ForEach(currentMessages) { msg in
-                        messageBubble(msg)
-                    }
-
-                    if let sid = store.activeSession?.id, let streaming = store.streamingBuffers[sid], !streaming.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            AgentBadgePill(agentId: store.activeSession?.agentId)
-                            Text(streaming)
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(QuorumTheme.inkPrimary(scheme))
-                                .textSelection(.enabled)
+                        ForEach(currentMessages) { msg in
+                            messageBubble(msg)
                         }
-                        .padding(12)
-                        .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 12))
+
+                        if let sid = store.activeSession?.id, let streaming = store.streamingBuffers[sid], !streaming.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AgentBadgePill(agentId: store.activeSession?.agentId)
+                                Text(streaming)
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(QuorumTheme.inkPrimary(scheme))
+                                    .textSelection(.enabled)
+                            }
+                            .padding(14)
+                            .background(QuorumTheme.surfaceElevated(scheme).opacity(0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 16)
+                    .padding(.bottom, store.pendingApprovals.isEmpty ? 96 : 210)
                 }
-                .padding(18)
+                .quorumScrollEdgeRefraction()
             }
 
-            // Pinned Inline Approval Banner directly above composer
-            if let approval = store.pendingApprovals.first {
-                ApprovalActionBanner(approval: approval) { decision in
-                    Task { await store.resolveApproval(approval, decision: decision) }
+            // Floating Liquid Glass Bottom Dock (Approval Banner + Composer)
+            VStack(spacing: 10) {
+                if let approval = store.pendingApprovals.first {
+                    ApprovalActionBanner(approval: approval) { decision in
+                        Task { await store.resolveApproval(approval, decision: decision) }
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
+                composerBar
             }
-
-            Divider().opacity(0.35)
-            composerBar
+            .padding(.horizontal, 18)
+            .padding(.bottom, 16)
         }
     }
 
     private var modeStatusBar: some View {
-        HStack(spacing: 10) {
-            if let ws = store.workspaces.first(where: { $0.id == store.selectedWorkspaceId }) {
-                Label(ws.name, systemImage: ws.kind == .worktree ? "arrow.triangle.branch" : "folder.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(QuorumTheme.inkPrimary(scheme))
-                if ws.lock.held {
-                    HStack(spacing: 4) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 10))
-                        Text("Write Lock: \(QuorumTheme.agentDisplayName(ws.lock.holder?.agentId))")
-                            .font(.system(size: 11, weight: .medium))
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                if let ws = store.workspaces.first(where: { $0.id == store.selectedWorkspaceId }) {
+                    Label(ws.name, systemImage: ws.kind == .worktree ? "arrow.triangle.branch" : "folder.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(QuorumTheme.inkPrimary(scheme))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .quorumGlass(.regular, in: Capsule())
+
+                    if ws.lock.held {
+                        let yellow = QuorumTheme.severityColor(.yellow, scheme: scheme)
+                        HStack(spacing: 4) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 10))
+                            Text("Write Lock: \(QuorumTheme.agentDisplayName(ws.lock.holder?.agentId))")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(yellow)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .quorumGlass(.tinted(yellow), in: Capsule())
                     }
-                    .foregroundStyle(QuorumTheme.severityColor(.yellow, scheme: scheme))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(QuorumTheme.severityColor(.yellow, scheme: scheme).opacity(0.14), in: Capsule())
                 }
-            }
 
-            if let ckpt = store.selectedTaskDetail?.latestCheckpointId {
-                Label(String(ckpt.prefix(14)), systemImage: "flag.checkered")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(QuorumTheme.inkSecondary(scheme))
-            }
-
-            Spacer()
-
-            if let task = store.activeTask {
-                Button {
-                    Task { await store.togglePauseActiveTask() }
-                } label: {
-                    Label(
-                        task.state == .paused ? "Resume" : "Pause",
-                        systemImage: task.state == .paused ? "play.fill" : "pause.fill"
-                    )
-                    .font(.system(size: 11.5, weight: .semibold))
+                if let ckpt = store.selectedTaskDetail?.latestCheckpointId {
+                    Label(String(ckpt.prefix(14)), systemImage: "flag.checkered")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .quorumGlass(.clear, in: Capsule())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+
+                Spacer()
+
+                if let task = store.activeTask {
+                    Button {
+                        Task { await store.togglePauseActiveTask() }
+                    } label: {
+                        Label(
+                            task.state == .paused ? "Resume" : "Pause",
+                            systemImage: task.state == .paused ? "play.fill" : "pause.fill"
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .background(QuorumTheme.surfaceElevated(scheme).opacity(0.55))
     }
 
     private func pipelineStrip(doc: WorkflowDocument) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(doc.definition.nodes.enumerated()), id: \.element.id) { idx, node in
-                        let run = store.selectedTaskDetail?.nodes.first(where: { $0.nodeId == node.id })
-                        let state = run?.state ?? .pending
-                        let accent = nodeStateColor(state)
-                        let isSelected = ui.inspectedPipelineNodeId == node.id
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(doc.definition.nodes.enumerated()), id: \.element.id) { idx, node in
+                            let run = store.selectedTaskDetail?.nodes.first(where: { $0.nodeId == node.id })
+                            let state = run?.state ?? .pending
+                            let accent = nodeStateColor(state)
+                            let isSelected = ui.inspectedPipelineNodeId == node.id
 
-                        Button {
-                            withAnimation(QuorumTheme.uiSpring(reduceMotion: reduceMotion)) {
-                                ui.inspectedPipelineNodeId = isSelected ? nil : node.id
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(accent)
-                                    .frame(width: 7, height: 7)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(node.displayTitle)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(QuorumTheme.inkPrimary(scheme))
-                                    if let iter = run?.iteration, let maxIter = run?.maxIterations {
-                                        Text("Loop \(iter)/\(maxIter)")
-                                            .font(.system(size: 10, design: .rounded))
-                                            .monospacedDigit()
-                                            .foregroundStyle(accent)
+                            Button {
+                                withAnimation(QuorumTheme.liquidMorphSpring(reduceMotion: reduceMotion)) {
+                                    ui.inspectedPipelineNodeId = isSelected ? nil : node.id
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(accent)
+                                        .frame(width: 7, height: 7)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(node.displayTitle)
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundStyle(QuorumTheme.inkPrimary(scheme))
+                                        if let iter = run?.iteration, let maxIter = run?.maxIterations {
+                                            Text("Loop \(iter)/\(maxIter)")
+                                                .font(.system(size: 10, design: .rounded))
+                                                .monospacedDigit()
+                                                .foregroundStyle(accent)
+                                        }
                                     }
                                 }
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 7)
+                                .quorumGlass(
+                                    (isSelected || state == .running || state == .waitingApproval) ? .tinted(accent) : .regular,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous),
+                                    interactive: true
+                                )
+                                .glassEffectID(node.id, in: pipelineNamespace)
+                                .glassEffectTransition(.matchedGeometry)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                isSelected ? accent.opacity(0.14) : QuorumTheme.surfaceElevated(scheme),
-                                in: RoundedRectangle(cornerRadius: 9)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9)
-                                    .stroke(accent.opacity(isSelected || state == .running || state == .waitingApproval ? 0.7 : 0.22), lineWidth: isSelected ? 1.3 : 1)
-                            )
-                        }
-                        .buttonStyle(QuorumPressButtonStyle())
+                            .buttonStyle(.plain)
 
-                        if idx < doc.definition.nodes.count - 1 {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(QuorumTheme.inkTertiary(scheme))
+                            if idx < doc.definition.nodes.count - 1 {
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(QuorumTheme.inkTertiary(scheme))
+                            }
                         }
-                    }
 
-                    Button {
-                        ui.showPipelineEditor = true
-                    } label: {
-                        Label("Customize", systemImage: "slider.horizontal.3")
-                            .font(.system(size: 11, weight: .medium))
+                        Button {
+                            ui.showPipelineEditor = true
+                        } label: {
+                            Label("Customize", systemImage: "slider.horizontal.3")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 4)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
             }
 
             if let selectedId = ui.inspectedPipelineNodeId,
@@ -539,14 +607,17 @@ public struct MainWorkbenchView: View {
                     Button("Edit in DAG") {
                         ui.showPipelineEditor = true
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .controlSize(.mini)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 9)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .quorumGlassCard(.regular, cornerRadius: 14)
+                .padding(.horizontal, 18)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .padding(.bottom, 4)
     }
 
     private var currentMessages: [Message] {
@@ -555,7 +626,7 @@ public struct MainWorkbenchView: View {
     }
 
     private func messageBubble(_ msg: Message) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 if msg.role == .user {
                     Label("You", systemImage: "person.circle.fill")
@@ -579,14 +650,15 @@ public struct MainWorkbenchView: View {
                 case .text(let text):
                     Text(text)
                         .font(.system(size: 13.5))
+                        .lineSpacing(3)
                         .foregroundStyle(QuorumTheme.inkPrimary(scheme))
                         .textSelection(.enabled)
                 case .reasoning(let thought):
                     Text(thought)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(QuorumTheme.inkSecondary(scheme))
-                        .padding(8)
-                        .background(QuorumTheme.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: 8))
+                        .padding(9)
+                        .background(QuorumTheme.surfaceSubtle(scheme).opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 case let .toolCall(_, name, args):
                     Label("\(name)(\(args.prefix(80)))", systemImage: "wrench.and.screwdriver")
                         .font(.system(size: 11.5, design: .monospaced))
@@ -606,25 +678,30 @@ public struct MainWorkbenchView: View {
                 }
             }
         }
-        .padding(13)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            msg.role == .user ? QuorumTheme.accent(scheme).opacity(scheme == .dark ? 0.12 : 0.07) : QuorumTheme.surfaceElevated(scheme),
-            in: RoundedRectangle(cornerRadius: 12)
+            msg.role == .user
+                ? QuorumTheme.accent(scheme).opacity(scheme == .dark ? 0.14 : 0.08)
+                : QuorumTheme.surfaceElevated(scheme).opacity(scheme == .dark ? 0.82 : 0.92),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75)
+        )
     }
 
     private var composerBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
                 Picker("Target Agent", selection: $ui.selectedTargetAgent) {
                     ForEach(store.agents) { agent in
                         Text(agent.displayName).tag(agent.id)
                     }
                 }
                 .labelsHidden()
-                .frame(width: 150)
+                .frame(width: 144)
 
                 TextField("Send instruction, research question, or @agent steer…", text: $ui.composerText, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -633,21 +710,18 @@ public struct MainWorkbenchView: View {
                     .onSubmit { submitComposer() }
 
                 Button(action: submitComposer) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(ui.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                         ? QuorumTheme.inkTertiary(scheme)
-                                         : QuorumTheme.accent(scheme))
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glassProminent)
+                .clipShape(Circle())
                 .disabled(ui.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 1))
+            .quorumGlassCard(.regular, cornerRadius: 18)
         }
-        .padding(14)
     }
 
     private func submitComposer() {
@@ -656,35 +730,35 @@ public struct MainWorkbenchView: View {
         Task { await store.sendChatMessage(text: draft) }
     }
 
-    // MARK: - Right Inspector
+    // MARK: - Native Right Inspector (.inspector)
 
     private var rightInspector: some View {
         VStack(spacing: 0) {
             Picker("Inspector", selection: $ui.inspectorTab) {
                 ForEach(InspectorTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+                    Label(tab.rawValue, systemImage: tab.symbol)
+                        .labelStyle(.titleOnly)
+                        .tag(tab)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(12)
 
-            Divider().opacity(0.35)
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     switch ui.inspectorTab {
                     case .tasks:
                         inspectorTasksView
+                    case .quotas:
+                        inspectorQuotasView
                     case .changes:
                         if let diff = store.activeDiff {
                             UnifiedDiffCard(diff: diff) { path in
                                 ui.showToast("Requested revert for \(path)")
                             }
                         } else {
-                            Text("No uncommitted workspace changes.")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                            ContentUnavailableView("Clean Workspace", systemImage: "checkmark.circle", description: Text("No uncommitted workspace changes."))
                         }
                     case .terminal:
                         inspectorTerminalView
@@ -694,8 +768,69 @@ public struct MainWorkbenchView: View {
                 }
                 .padding(14)
             }
+            .quorumScrollEdgeRefraction()
         }
-        .background(QuorumTheme.surfaceElevated(scheme).opacity(0.4))
+    }
+
+    private var inspectorQuotasView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Multi-AI Quotas")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(QuorumTheme.inkPrimary(scheme))
+                Spacer()
+                Button {
+                    Task { await store.refreshMultiAIQuotas() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.glass)
+                .controlSize(.mini)
+                .disabled(store.isRefreshingQuotas)
+            }
+
+            if !store.quotaOverview.items.isEmpty {
+                CodexBarProviderSwitcher(
+                    snapshots: store.quotaOverview.items,
+                    selectedAccountId: $store.selectedQuotaAccountId,
+                    showRemaining: store.quotaDisplayRemaining
+                )
+
+                if let activeSnap = store.selectedQuotaSnapshot {
+                    CodexBarQuotaCard(
+                        snapshot: activeSnap,
+                        showRemaining: $store.quotaDisplayRemaining,
+                        compact: false
+                    ) {
+                        Task { await store.refreshMultiAIQuotas() }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("All Discovered Providers")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                    ForEach(store.quotaOverview.items) { snap in
+                        Button {
+                            withAnimation(QuorumTheme.liquidMorphSpring(reduceMotion: reduceMotion)) {
+                                store.selectedQuotaAccountId = snap.accountId
+                            }
+                        } label: {
+                            QuotaBarRow(snapshot: snap, showRemaining: store.quotaDisplayRemaining)
+                                .padding(8)
+                                .background(
+                                    (store.selectedQuotaAccountId == snap.accountId
+                                     ? QuorumTheme.providerColor(snap.provider, scheme: scheme).opacity(0.12)
+                                     : QuorumTheme.surfaceElevated(scheme).opacity(0.6)),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
     }
 
     private var inspectorTasksView: some View {
@@ -731,9 +866,9 @@ public struct MainWorkbenchView: View {
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(nodeStateColor(node.state))
                     }
-                    .padding(9)
-                    .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75))
+                    .padding(10)
+                    .background(QuorumTheme.surfaceElevated(scheme).opacity(0.75), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75))
                 }
             }
         }
@@ -749,15 +884,15 @@ public struct MainWorkbenchView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(QuorumTheme.inkTertiary(scheme))
             }
-            let logText = store.terminalScrollback.values.first ?? "$ quorumd serve\n[ok] HTTP/WS listening on 127.0.0.1:47200\n[ok] MCP Hub ready (stdio + bridge)\n[ok] Write lock acquired by codex (code_review_loop)\n$ npm run typecheck && npm test\n  waiting for approval apr_demo_1..."
+            let logText = store.terminalScrollback.values.first ?? "$ quorumd serve\n[ok] HTTP/WS listening on 127.0.0.1:47200\n[ok] CodexBar Multi-AI Quota Probes ready (Gemini · Codex · Claude · Antigravity · DeepSeek · Copilot)\n[ok] Write lock acquired by codex (code_review_loop)\n$ npm run typecheck && npm test\n  waiting for approval apr_demo_1..."
             Text(logText)
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(QuorumTheme.inkPrimary(scheme))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(QuorumTheme.canvas(scheme), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75))
+                .background(QuorumTheme.canvas(scheme).opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75))
         }
     }
 
@@ -769,7 +904,7 @@ public struct MainWorkbenchView: View {
             Text("MCP research tools (`quorum_search_papers`, `quorum_run_experiment`) bind arXiv literature, SSH GPU runs, seeds, and commit SHAs into reproducible snapshots.")
                 .font(.system(size: 12))
                 .foregroundStyle(QuorumTheme.inkSecondary(scheme))
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 Label("arXiv / Semantic Scholar MCP", systemImage: "book.closed")
                     .font(.system(size: 12, weight: .medium))
                 Label("SSH / Remote GPU Runner", systemImage: "server.rack")
@@ -778,10 +913,9 @@ public struct MainWorkbenchView: View {
                     .font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(QuorumTheme.inkPrimary(scheme))
-            .padding(10)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(QuorumTheme.rimBorder(scheme), lineWidth: 0.75))
+            .quorumGlassCard(.regular, cornerRadius: 14)
         }
     }
 
@@ -798,11 +932,11 @@ public struct MainWorkbenchView: View {
     private func nodeStateIcon(_ state: NodeState) -> String {
         switch state {
         case .succeeded: "checkmark.circle.fill"
-        case .running: "play.circle.fill"
+        case .running: "bolt.circle.fill"
         case .waitingApproval: "hand.raised.circle.fill"
         case .paused: "pause.circle.fill"
-        case .failed: "xmark.circle.fill"
-        default: "circle.dashed"
+        case .failed: "xmark.octagon.fill"
+        default: "circle"
         }
     }
 }

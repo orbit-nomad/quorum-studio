@@ -1,0 +1,44 @@
+{
+  "accountId": "discovered-gemini",
+  "provider": "gemini",
+  "label": "Gemini",
+  "usedPercent": 75,
+  "severity": "yellow",
+  "exhausted": false,
+  "windows": [
+    {
+      "window": "24h",
+      "label": "Pro",
+      "usedPercent": 75,
+      "resetAt": 1767247200000,
+      "source": "oauth_api",
+      "windowMinutes": 1440,
+      "resetDescription": "Resets in 6h",
+      "modelId": "gemini-2.5-pro",
+      "pacePercent": 75,
+      "paceStatus": "on_track"
+    }
+  ],
+  "primarySource": "oauth_api",
+  "confidence": "exact",
+  "sampledAt": 1767225600000,
+  "staleAt": 1767225660000,
+  "identity": {
+    "accountEmail": "gemini@example.com",
+    "organization": "example.com",
+    "plan": "Workspace",
+    "loginMethod": "Gemini CLI OAuth"
+  },
+  "credits": {
+    "remaining": 10,
+    "limit": 20,
+    "unit": "credits",
+    "unlimited": false
+  },
+  "providerStatus": {
+    "indicator": "operational",
+    "description": "Available",
+    "updatedAt": 1767225600000
+  },
+  "sourceLabel": "oauth-api"
+}

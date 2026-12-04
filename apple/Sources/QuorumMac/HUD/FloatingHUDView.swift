@@ -9,15 +9,16 @@ public final class FloatingHUDState {
     public var isExpanded: Bool = false
     public var showBurnRate: Bool = false
     public var breathePhase: Bool = false
-    public var hoveredAccountId: String?
     public var collapseTask: Task<Void, Never>?
     public init() {}
 }
 
+/// Floating macOS 26 Liquid Glass HUD (`Notch` pill ↔ `Left/Right Edge` rail ↔ Expanded Multi-AI Quota & Approval Card)
+/// powered by Apple's official `GlassEffectContainer`, `glassEffect(_:in:)`, and `glassEffectID(_:in:)`.
 public struct FloatingHUDView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Namespace private var hudNamespace
 
     @Bindable public var store: QuorumAppStore
     public let hudState: FloatingHUDState
@@ -46,34 +47,42 @@ public struct FloatingHUDView: View {
         let glowColor = QuorumTheme.severityColor(store.overallSeverity, scheme: scheme)
         let isVerticalEdge = (placementMode() != .notch) && !hudState.isExpanded
 
-        Group {
-            if isVerticalEdge {
-                simpleEdgeRail(glowColor: glowColor)
-            } else {
-                notchAndExpandedCard(glowColor: glowColor)
+        GlassEffectContainer(spacing: 12) {
+            Group {
+                if isVerticalEdge {
+                    simpleEdgeRail(glowColor: glowColor)
+                        .quorumGlass(.regular, in: Capsule(), interactive: true)
+                        .glassEffectID("quorum-hud-surface", in: hudNamespace)
+                        .glassEffectTransition(.matchedGeometry)
+                } else {
+                    notchAndExpandedCard(glowColor: glowColor)
+                        .quorumGlassCard(
+                            store.pendingApprovals.isEmpty ? .regular : .tinted(QuorumTheme.severityColor(.yellow, scheme: scheme)),
+                            cornerRadius: hudState.isExpanded ? 22 : 19,
+                            interactive: !hudState.isExpanded
+                        )
+                        .glassEffectID("quorum-hud-surface", in: hudNamespace)
+                        .glassEffectTransition(.matchedGeometry)
+                }
+            }
+            .overlay {
+                if isVerticalEdge {
+                    Capsule()
+                        .stroke(glowColor.opacity(hudState.breathePhase ? 0.65 : 0.25), lineWidth: 1.2)
+                } else {
+                    RoundedRectangle(cornerRadius: hudState.isExpanded ? 22 : 19, style: .continuous)
+                        .stroke(glowColor.opacity(hudState.breathePhase ? 0.65 : 0.24), lineWidth: hudState.isExpanded ? 1.0 : 1.3)
+                }
             }
         }
-        .background {
-            if reduceTransparency {
-                RoundedRectangle(cornerRadius: hudState.isExpanded ? 18 : 16)
-                    .fill(QuorumTheme.surfaceElevated(scheme))
-            } else {
-                RoundedRectangle(cornerRadius: hudState.isExpanded ? 18 : 16)
-                    .fill(.regularMaterial)
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: hudState.isExpanded ? 18 : 16)
-                .stroke(glowColor.opacity(hudState.breathePhase ? 0.85 : 0.35), lineWidth: hudState.isExpanded ? 1.2 : 1.5)
-        )
+        .padding(4)
         .onHover { hovering in
             hudState.collapseTask?.cancel()
             if hovering && !hudState.isExpanded {
                 setExpanded(true)
             } else if !hovering && hudState.isExpanded && store.pendingApprovals.isEmpty {
-                // 260ms grace hysteresis prevents accidental flicker-collapse
                 hudState.collapseTask = Task {
-                    try? await Task.sleep(for: .milliseconds(260))
+                    try? await Task.sleep(for: .milliseconds(280))
                     guard !Task.isCancelled else { return }
                     setExpanded(false)
                 }
@@ -81,7 +90,7 @@ public struct FloatingHUDView: View {
         }
         .onAppear {
             guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
                 hudState.breathePhase = true
             }
         }
@@ -92,23 +101,25 @@ public struct FloatingHUDView: View {
         }
     }
 
-    // MARK: - Simple Edge Mode (agent-hud-open inspired vertical quota rings)
+    // MARK: - Vertical Edge Rail (Liquid Glass Capsule with Multi-AI Rings)
 
     private func simpleEdgeRail(glowColor: Color) -> some View {
         VStack(spacing: 10) {
             ForEach(store.quotaOverview.items.prefix(4)) { snap in
                 Button {
+                    store.selectedQuotaAccountId = snap.accountId
                     setExpanded(true)
                 } label: {
                     QuotaRingGauge(
                         snapshot: snap,
-                        size: 34,
+                        size: 36,
                         lineWidth: 3.2,
-                        centerSymbol: symbolForProvider(snap.provider)
+                        centerSymbol: QuorumTheme.providerSymbol(snap.provider),
+                        showRemaining: store.quotaDisplayRemaining
                     )
                 }
                 .buttonStyle(QuorumPressButtonStyle())
-                .help("\(snap.label): \(Int((snap.usedPercent ?? 0).rounded()))%")
+                .help("\(snap.label): \(Int((snap.remainingPercent ?? 0).rounded()))% left")
             }
 
             if !store.pendingApprovals.isEmpty {
@@ -126,14 +137,15 @@ public struct FloatingHUDView: View {
         .padding(.horizontal, 10)
     }
 
-    // MARK: - Notch Mode + Expanded Control Card
+    // MARK: - Notch Pill & Expanded CodexBar Multi-AI Liquid Glass Card
 
     private func notchAndExpandedCard(glowColor: Color) -> some View {
         let waitingCount = store.pendingApprovals.count
         return VStack(alignment: .leading, spacing: 10) {
+            // Top Notch Pill Bar
             HStack(spacing: 10) {
                 HStack(spacing: 5) {
-                    ForEach(store.quotaOverview.items.prefix(4)) { snap in
+                    ForEach(store.quotaOverview.items.prefix(5)) { snap in
                         Circle()
                             .fill(QuorumTheme.severityColor(snap.severity, scheme: scheme))
                             .frame(width: 7, height: 7)
@@ -149,11 +161,12 @@ public struct FloatingHUDView: View {
                     Text("\(waitingCount) wait")
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(QuorumTheme.severityColor(.yellow, scheme: scheme))
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(QuorumTheme.severityColor(.yellow, scheme: scheme).opacity(0.16), in: Capsule())
+                        .background(QuorumTheme.severityColor(.yellow, scheme: scheme).opacity(0.18), in: Capsule())
                 } else if let maxPct = store.quotaOverview.overall.maxUsedPercent {
-                    Text("\(Int(maxPct.rounded()))%")
+                    let value = store.quotaDisplayRemaining ? max(0, 100 - maxPct) : maxPct
+                    Text("\(Int(value.rounded()))% \(store.quotaDisplayRemaining ? "left" : "used")")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(glowColor)
@@ -166,84 +179,71 @@ public struct FloatingHUDView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(QuorumTheme.inkSecondary(scheme))
                 }
-                .buttonStyle(QuorumPressButtonStyle())
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, hudState.isExpanded ? 10 : 0)
-            .frame(height: hudState.isExpanded ? nil : 36)
+            .padding(.horizontal, 14)
+            .padding(.top, hudState.isExpanded ? 11 : 0)
+            .frame(height: hudState.isExpanded ? nil : 34)
 
             if hudState.isExpanded {
-                Divider().opacity(0.3)
+                Divider().opacity(0.28)
 
-                if let approval = store.pendingApprovals.first {
-                    ApprovalActionBanner(approval: approval, compact: true) { decision in
-                        Task { await store.resolveApproval(approval, decision: decision) }
-                    }
-                    .padding(.horizontal, 10)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(hudState.showBurnRate ? "Burn Rate" : "Quotas & Balances")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(QuorumTheme.inkSecondary(scheme))
-                        Spacer()
-                        Button(hudState.showBurnRate ? "Show %" : "Burn Rate") {
-                            withAnimation(QuorumTheme.uiSpring(reduceMotion: reduceMotion)) {
-                                hudState.showBurnRate.toggle()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let approval = store.pendingApprovals.first {
+                            ApprovalActionBanner(approval: approval, compact: true) { decision in
+                                Task { await store.resolveApproval(approval, decision: decision) }
                             }
                         }
-                        .font(.system(size: 10.5, weight: .medium))
-                        .buttonStyle(QuorumPressButtonStyle())
-                        .foregroundStyle(QuorumTheme.accent(scheme))
-                    }
 
-                    ForEach(store.quotaOverview.items) { snap in
-                        QuotaBarRow(snapshot: snap, showBurnRate: hudState.showBurnRate)
-                    }
+                        if !store.quotaOverview.items.isEmpty {
+                            CodexBarProviderSwitcher(
+                                snapshots: store.quotaOverview.items,
+                                selectedAccountId: $store.selectedQuotaAccountId,
+                                showRemaining: store.quotaDisplayRemaining
+                            )
 
-                    TokenSparklineBars(
-                        values: [14, 22, 18, 30, 42, 36, 51, 48, 62, 54, 46, 58],
-                        tint: glowColor
-                    )
-                    .padding(.top, 2)
+                            if let activeSnap = store.selectedQuotaSnapshot {
+                                CodexBarQuotaCard(
+                                    snapshot: activeSnap,
+                                    showRemaining: $store.quotaDisplayRemaining,
+                                    compact: true
+                                ) {
+                                    Task { await store.refreshMultiAIQuotas() }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
                 }
-                .padding(.horizontal, 12)
+                .quorumScrollEdgeRefraction()
 
-                HStack(spacing: 8) {
-                    Button {
-                        onCyclePlacement()
-                    } label: {
-                        Label(placementMode().rawValue, systemImage: "rectangle.inset.topleft.filled")
-                            .font(.system(size: 11, weight: .medium))
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button {
+                            onCyclePlacement()
+                        } label: {
+                            Label(placementMode().rawValue, systemImage: "rectangle.inset.topleft.filled")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+
+                        Spacer()
+
+                        Button {
+                            onJumpToWorkbench()
+                        } label: {
+                            Label("Workbench", systemImage: "arrow.up.forward.app")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Spacer()
-
-                    Button {
-                        onJumpToWorkbench()
-                    } label: {
-                        Label("Return to Session", systemImage: "arrow.up.forward.app")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
             }
-        }
-    }
-
-    private func symbolForProvider(_ provider: Provider) -> String {
-        switch provider {
-        case .openai: "chevron.left.forwardslash.chevron.right"
-        case .anthropic: "brain.head.profile"
-        case .google: "sparkles"
-        case .deepseek: "magnifyingglass.circle"
-        default: "cpu"
         }
     }
 

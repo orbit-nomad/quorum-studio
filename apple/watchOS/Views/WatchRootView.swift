@@ -15,7 +15,7 @@ struct WatchRootView: View {
 
     var body: some View {
         TabView {
-            // Screen 1: Approvals First (2-second glance & 1-tap decision)
+            // Screen 1: Approvals First (2-second glance & 1-tap Liquid Glass decision)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let approval = store.pendingApprovals.first {
@@ -26,22 +26,26 @@ struct WatchRootView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(3)
-                        Button {
-                            Task { await store.resolveApproval(approval, decision: .allowOnce) }
-                        } label: {
-                            Label("Allow", systemImage: "checkmark")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
+                        GlassEffectContainer(spacing: 6) {
+                            VStack(spacing: 6) {
+                                Button {
+                                    Task { await store.resolveApproval(approval, decision: .allowOnce) }
+                                } label: {
+                                    Label("Allow", systemImage: "checkmark")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.glassProminent)
+                                .tint(.green)
 
-                        Button(role: .destructive) {
-                            Task { await store.resolveApproval(approval, decision: .deny) }
-                        } label: {
-                            Label("Deny", systemImage: "xmark")
-                                .frame(maxWidth: .infinity)
+                                Button(role: .destructive) {
+                                    Task { await store.resolveApproval(approval, decision: .deny) }
+                                } label: {
+                                    Label("Deny", systemImage: "xmark")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.glass)
+                            }
                         }
-                        .buttonStyle(.bordered)
                     } else {
                         VStack(spacing: 6) {
                             Image(systemName: "checkmark.shield.fill")
@@ -78,7 +82,7 @@ struct WatchRootView: View {
                             Label(task.state == .paused ? "Resume" : "Pause", systemImage: task.state == .paused ? "play.fill" : "pause.fill")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
 
                         TextField("Voice steer…", text: $ui.voiceNote)
                             .onSubmit {
@@ -92,16 +96,24 @@ struct WatchRootView: View {
             }
             .containerBackground(.black, for: .tabView)
 
-            // Screen 3: Quota Glance Grid
+            // Screen 3: CodexBar Multi-AI Quota Glance Grid (Gemini, Codex, Claude, Antigravity, DeepSeek, Copilot)
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(store.quotaOverview.items.prefix(6)) { snap in
                         VStack(spacing: 4) {
-                            QuotaRingGauge(snapshot: snap, size: 42, lineWidth: 4)
-                            Text(snap.provider.rawValue.capitalized)
-                                .font(.caption2)
+                            QuotaRingGauge(
+                                snapshot: snap,
+                                size: 42,
+                                lineWidth: 4,
+                                showRemaining: store.quotaDisplayRemaining
+                            )
+                            Text(snap.label)
+                                .font(.caption2.weight(.medium))
                                 .lineLimit(1)
                         }
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .quorumGlassCard(.regular, cornerRadius: 12)
                     }
                 }
                 .padding(.horizontal, 4)

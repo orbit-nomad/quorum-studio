@@ -2,36 +2,18 @@ import type { Account, Money, QuotaHistory, QuotaHistoryPoint, QuotaOverview, Qu
 import type { ResolvedAccount } from './accounts.ts';
 import { encode } from '../store/repo.ts';
 import type { Repo } from '../store/repo.ts';
+import { probeProvider } from './providers/index.ts';
+import type { ProbeResult, QuotaProbeOptions } from './providers/index.ts';
+import { number as quantity } from './providers/http.ts';
+import { projectedWindowExhaustion } from './providers/pace.ts';
+
+export { providerBody } from './providers/http.ts';
+export { computeWindowPace } from './providers/pace.ts';
 
 const hour = 3600000;
 const periods = { '5h':5*hour,'24h':24*hour,'7d':168*hour,'30d':720*hour };
 const buckets = { '5m':300000,'1h':hour,'1d':24*hour };
 const percent = (value: number) => Math.min(100,Math.max(0,value));
-
-function quantity(value:unknown):number|undefined {
-  const number=typeof value==='number' ? value :
-    typeof value==='string' && /^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim()) ? Number(value):NaN;
-  return Number.isFinite(number)&&number>=0 ? number:undefined;
-}
-
-export async function providerBody(response:Response,maxBytes=65536):Promise<string> {
-  if(!response.body)return '';
-  const reader=response.body.getReader();
-  const decoder=new TextDecoder();
-  let length=0,text='';
-  try {
-    for(;;){
-      const {done,value}=await reader.read();
-      if(done)return text+decoder.decode();
-      length+=value.byteLength;
-      if(length>maxBytes)throw new Error('Provider response exceeds the configured size limit');
-      text+=decoder.decode(value,{stream:true});
-    }
-  }finally{
-    await reader.cancel().catch(()=>{});
-    reader.releaseLock();
-  }
-}
 
 export function severity(usedPercent: number | undefined, exhausted: boolean): Severity {
   return exhausted || (usedPercent ?? 0) >= 90 ? 'red' : usedPercent === undefined ? 'gray' : usedPercent >= 70 ? 'yellow' : 'green';
@@ -81,10 +63,21 @@ export function quotaHeaders(headers: Headers, now = Date.now()): QuotaWindow[] 
   });
 }
 
+interface SampleDetails {
+  label?: string;
+  balance?: Money;
+  windowDetails?: Pick<QuotaWindow,'windowMinutes'|'resetDescription'|'modelId'|'pacePercent'|'paceStatus'>;
+  providerProbe?: Account['balanceProbe']['kind'];
+  result?: ProbeResult;
+}
+
 export class Quotas {
   #repo: Repo;
   #now: () => number;
-  constructor(repo: Repo,now: () => number = Date.now) { this.#repo=repo; this.#now=now; }
+  #options: QuotaProbeOptions;
+  constructor(repo: Repo,now: () => number = Date.now,options: QuotaProbeOptions = {}) {
+    this.#repo=repo; this.#now=now; this.#options=options;
+  }
 
   record(usage: UsageTotals, context: { accountId?: string; agentId: string; model: string; sessionId: string; nodeRunId?: string }) {
     this.#repo.run('INSERT INTO usage_ledger(account_id,agent_id,model,session_id,node_run_id,input_tokens,output_tokens,cached_input_tokens,reasoning_tokens,cost_usd,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -98,7 +91,10 @@ export class Quotas {
     this.#repo.transaction(() => {
       for (const window of valid.length ? valid:[undefined]) this.#repo.run('INSERT INTO quota_samples(account_id,source,window,used_percent,reset_at,raw_json,sampled_at) VALUES(?,?,?,?,?,?,?)',
         account.id,window?.source ?? 'balance_api',window?.window ?? 'billing_period',window?.usedPercent ?? null,window?.resetAt ?? null,
-        encode({label:window?.label,raw,balance}),now);
+        encode({label:window?.label,raw,balance,windowDetails:window && {
+          windowMinutes:window.windowMinutes,resetDescription:window.resetDescription,modelId:window.modelId,
+          pacePercent:window.pacePercent,paceStatus:window.paceStatus,
+        }}),now);
       const after = this.snapshot(account);
       if ((before.balance?.amount!==after.balance?.amount || before.balance?.currency!==after.balance?.currency) || before.severity !== after.severity || before.exhausted !== after.exhausted || Math.abs((before.usedPercent ?? -1)-(after.usedPercent ?? -1)) >= 1) this.#repo.appendEvent('quota.updated','quota',after);
     });
@@ -114,19 +110,53 @@ export class Quotas {
     const windows: QuotaWindow[] = [];
     const seen = new Set<string>();
     let balance:Money|undefined;
-    for (const row of this.#repo.all('SELECT * FROM quota_samples WHERE account_id=? AND sampled_at>? AND sampled_at<=? ORDER BY sampled_at DESC,rowid DESC',account.id,now-Math.max(600000,account.balanceProbe.intervalSec*2000),now)) {
+    let providerResult:ProbeResult|undefined;
+    let providerError:ProbeResult|undefined;
+    let providerSampledAt:number|undefined;
+    let providerDataAt:number|undefined;
+    let providerSampleId=0;
+    const legacyIds=new Map<string,number>();
+    const windowKey=(window:Pick<QuotaWindow,'source'|'window'|'label'|'modelId'>) =>
+      JSON.stringify([window.source,window.window,window.label,window.modelId]);
+    for (const row of this.#repo.all('SELECT rowid AS sample_id,* FROM quota_samples WHERE account_id=? AND sampled_at>? AND sampled_at<=? ORDER BY sampled_at DESC,rowid DESC',account.id,now-Math.max(600000,account.balanceProbe.intervalSec*2000),now)) {
       const source = row.source as QuotaWindow['source'];
-      const details=row.raw_json ? JSON.parse(String(row.raw_json)) as {label?:string;balance?:Money}:{};
+      const details:SampleDetails=row.raw_json ? JSON.parse(String(row.raw_json)) : {};
+      const observed=Number(row.sampled_at);
+      if (details.providerProbe) {
+        if (details.providerProbe !== account.balanceProbe.kind || !details.result ||
+            now-observed>=account.balanceProbe.intervalSec*2000 || providerResult) continue;
+        if (details.result.error && !details.result.windows.length && !details.result.balance && !details.result.credits) {
+          providerError ??= details.result;
+          providerSampledAt ??= observed;
+          continue;
+        }
+        providerResult=details.result;
+        providerDataAt=observed;
+        providerSampleId=Number(row.sample_id);
+        providerSampledAt ??= observed;
+        continue;
+      }
       const label=details.label;
-      const key = source+'|'+String(row.window)+'|'+(label ?? '');
+      const window=row.window as QuotaWindow['window'];
+      const key=windowKey({source,window,modelId:details.windowDetails?.modelId,...(label ? {label} : {})});
       if (seen.has(key)) continue;
       seen.add(key);
       const resetAt = row.reset_at === null ? undefined : Number(row.reset_at);
       const freshness = source === 'balance_api' || source === 'cli_status' ? account.balanceProbe.intervalSec*2000 : 600000;
-      if (resetAt !== undefined && resetAt<=now || now-Number(row.sampled_at)>=freshness) continue;
+      if (resetAt !== undefined && resetAt<=now || now-observed>=freshness) continue;
       if(details.balance && !balance)balance=details.balance;
       if(row.used_percent===null)continue;
-      windows.push({ window:row.window as QuotaWindow['window'],source,usedPercent:Number(row.used_percent),...(label ? { label } : {}),...(resetAt === undefined ? {} : { resetAt }) });
+      legacyIds.set(key,Number(row.sample_id));
+      windows.push({window,source,usedPercent:Number(row.used_percent),...details.windowDetails,
+        ...(label ? {label} : {}),...(resetAt === undefined ? {} : {resetAt})});
+    }
+    if (providerResult) {
+      const preferred=providerResult.windows.filter(window=>(legacyIds.get(windowKey(window)) ?? 0)<providerSampleId);
+      const resultKeys=new Set(preferred.map(windowKey));
+      const otherWindows=windows.filter(window=>!resultKeys.has(windowKey(window)));
+      windows.length=0;
+      windows.push(...preferred.filter(window=>window.resetAt===undefined || window.resetAt>now),...otherWindows);
+      balance=providerResult.balance ?? balance;
     }
     const tokenRemaining:number[]=[];
     const totalsByWindow=new Map<string,{tokens:number;requests:number;cost:number|undefined}>();
@@ -141,13 +171,27 @@ export class Quotas {
     const highest = [...windows].sort((a,b) => b.usedPercent-a.usedPercent)[0];
     const exhausted = account.health === 'exhausted' && (account.cooldownUntil ?? Infinity) > now || windows.some(window => window.window !== 'rpm' && window.window !== 'tpm' && window.usedPercent >= 100);
     const burn=this.#totals(account.id,now-900000,now);
-    const projection=burn.tokens>0 && tokenRemaining.length ? now+Math.round(Math.max(0,Math.min(...tokenRemaining))*900000/burn.tokens):undefined;
+    const ledgerProjection=burn.tokens>0 && tokenRemaining.length ? now+Math.round(Math.max(0,Math.min(...tokenRemaining))*900000/burn.tokens):Infinity;
+    // Project from the sample's consumption rate, and drop expired windows from the forecast.
+    const providerProjection=providerDataAt===undefined ? [] : windows.flatMap(window=>{
+      const projected=projectedWindowExhaustion(window,providerDataAt);
+      return projected===undefined ? [] : [Math.max(now,projected)];
+    });
+    const projection=Math.min(ledgerProjection,...providerProjection);
+    const metadata=providerResult ?? providerError;
+    const error=providerError?.error ?? metadata?.error;
+    const primarySource=highest?.source ?? metadata?.source ?? 'ledger_estimate';
+    const confidence=primarySource === 'ledger_estimate' ? 'estimate' : primarySource === 'rate_limit_headers' ? 'high' : 'exact';
+    const staleInterval=account.balanceProbe.intervalSec*2000;
     return { accountId:account.id,provider:account.provider,label:account.label,windows,exhausted,severity:severity(highest?.usedPercent,exhausted),
-      ...(highest ? { usedPercent:highest.usedPercent } : {}),...(balance ? {balance} : {}),primarySource:highest?.source ?? 'ledger_estimate',
-      confidence:highest?.source === 'balance_api' || highest?.source === 'cli_status' ? 'exact' : highest?.source === 'rate_limit_headers' ? 'high' : 'estimate',
+      ...(highest ? { usedPercent:highest.usedPercent } : {}),...(balance ? {balance} : {}),primarySource,confidence,
+      ...(metadata?.identity ? {identity:metadata.identity} : {}),...(metadata?.credits ? {credits:metadata.credits} : {}),
+      ...(metadata?.providerStatus ? {providerStatus:metadata.providerStatus} : {}),
+      ...(metadata?.sourceLabel ? {sourceLabel:metadata.sourceLabel} : {}),
+      ...(error ? {error} : {}),
       burnRate:{ tokensPerMin:burn.tokens/15,...(burn.cost === undefined ? {} : { costUsdPerHour:burn.cost*4 }) },
-      ...(projection!==undefined && Number.isSafeInteger(projection) ? { projectedExhaustAt:projection } : {}),
-      sampledAt:now,staleAt:now+account.balanceProbe.intervalSec*2000 };
+      ...(Number.isSafeInteger(projection) ? { projectedExhaustAt:projection } : {}),
+      sampledAt:providerSampledAt ?? now,staleAt:(providerSampledAt ?? now)+staleInterval };
   }
 
   overview(accounts: Account[]): QuotaOverview {
@@ -174,70 +218,29 @@ export class Quotas {
     return { accountId,window,bucketMs,points };
   }
 
-  async probe(resolved:ResolvedAccount,external?:AbortSignal):Promise<boolean> {
-    const { account,secret } = resolved;
-    const probe = account.balanceProbe;
-    if (probe.kind === 'none' || probe.kind === 'codex_app_server') return false;
-    const defaults: Record<string,string> = { openrouter_key:'https://openrouter.ai/api/v1/key',deepseek_balance:'https://api.deepseek.com/user/balance',newapi_user:'/api/user/self',litellm_key:'/key/info',openai_billing:'/dashboard/billing/subscription' };
-    const resource = probe.url ?? defaults[probe.kind];
-    if (!resource) return false;
-    const signal=AbortSignal.any([AbortSignal.timeout(5000),...(external ? [external] : [])]);
-    const headers=secret ? {Authorization:'Bearer '+secret}:{};
-    const readResponse=async(url:URL)=>{
-      if(!['https:','http:'].includes(url.protocol)||url.username||url.password)return;
-      const response=await fetch(url,{headers,signal,redirect:'error'});
-      if(!response.ok){await response.body?.cancel().catch(()=>{});return;}
-      const value:unknown=JSON.parse(await providerBody(response));
-      return value!==null&&typeof value==='object'&&!Array.isArray(value) ? value as Record<string,unknown>:undefined;
-    };
-    try{
-      const url=new URL(resource,account.baseUrl ?? 'https://api.openai.com');
-      const raw=await readResponse(url);
-      if(!raw)return false;
-      const config = probe.kind === 'newapi_user' ? raw.data as Record<string,unknown> : raw;
-      const read = (path?: string): number | undefined => {
-        if (!path) return;
-        let value: unknown = config;
-        for (const part of path.split('.')) value = value && typeof value === 'object' && Object.hasOwn(value,part) ? (value as Record<string,unknown>)[part] : undefined;
-        return quantity(value);
-      };
-      let used = read(probe.usedPath), total = read(probe.totalPath), remaining = read(probe.remainingPath);
-      if (probe.kind === 'openrouter_key') { used=read('data.usage'); total=read('data.limit'); }
-      if (probe.kind === 'litellm_key') { used=read('info.spend'); total=read('info.max_budget'); }
-      if (probe.kind === 'newapi_user') { used=read('used_quota'); remaining=read('quota'); }
-      let balance:Money|undefined;
-      if(probe.kind==='deepseek_balance'){
-        const values=Array.isArray(raw.balance_infos) ? raw.balance_infos.filter(item=>item && typeof item==='object') as {currency?:string;total_balance?:string}[]:[];
-        const first=values.find(item=>item.currency==='USD') ?? values[0];
-        const amount=quantity(first?.total_balance);
-        if(amount!==undefined && (first?.currency==='CNY'||first?.currency==='USD'))balance={amount,currency:first.currency};
-        if(raw.is_available===false){total=1;used=1;}
+  async probe(resolved: ResolvedAccount, external?: AbortSignal): Promise<boolean> {
+    const result=await probeProvider(resolved,this.#options,this.#now(),external);
+    if (!result || external?.aborted) return false;
+    this.saveProbe(resolved.account,result);
+    return !result.error;
+  }
+
+  saveProbe(account: Account, result: ProbeResult): void {
+    const now=this.#now();
+    const before=this.snapshot(account);
+    this.#repo.transaction(()=>{
+      // Keep one indexed row per window for history and one full, ordered result for snapshot reconstruction.
+      const rows=result.windows.length ? [...result.windows].reverse() : [undefined];
+      for (const [index,window] of rows.entries()) {
+        const raw:SampleDetails={providerProbe:account.balanceProbe.kind,
+          ...(index===rows.length-1 ? {result} : {})};
+        this.#repo.run('INSERT INTO quota_samples(account_id,source,window,used_percent,reset_at,raw_json,sampled_at) VALUES(?,?,?,?,?,?,?)',
+          account.id,window?.source ?? result.source,window?.window ?? 'billing_period',window?.usedPercent ?? null,
+          window?.resetAt ?? null,encode(raw),now);
       }
-      if (probe.kind === 'openai_billing') {
-        total=read('hard_limit_usd');
-        const date = (delta: number) => new Date(this.#now()+delta*24*hour).toISOString().slice(0,10);
-        const usage=await readResponse(new URL('/dashboard/billing/usage?start_date='+date(-99)+'&end_date='+date(1),url));
-        const amount=quantity(usage?.total_usage);
-        if(amount===undefined)return false;
-        used=amount/100;
-      }
-      total ??= used !== undefined && remaining !== undefined ? used+remaining : undefined;
-      used ??= total !== undefined && remaining !== undefined && remaining<=total ? total-remaining : undefined;
-      if(total!==undefined && Number.isFinite(total) && used!==undefined && Number.isFinite(used) && (total>0 || used===0)){
-        if(!balance && ['usd','cny','credits',undefined].includes(probe.unit)){
-          const divisor=probe.kind==='newapi_user' ? 500000:1;
-          balance={amount:Math.max(0,(total-used)/divisor),currency:probe.unit==='cny' ? 'CNY':probe.unit==='credits' ? 'credits':'USD'};
-        }
-        signal.throwIfAborted();
-        this.samples(account,[{window:'billing_period',source:'balance_api',usedPercent:total===0 ? 100:percent(used/total*100)}],undefined,balance);
-        return true;
-      }
-      if(balance){
-        signal.throwIfAborted();
-        this.samples(account,[],undefined,balance);
-        return true;
-      }
-      return false;
-    }catch { return false; }
+      const after=this.snapshot(account);
+      const fingerprint=({sampledAt,staleAt,burnRate,projectedExhaustAt,...data}:QuotaSnapshot)=>encode(data);
+      if (fingerprint(before)!==fingerprint(after)) this.#repo.appendEvent('quota.updated','quota',after);
+    });
   }
 }

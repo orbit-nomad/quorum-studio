@@ -247,17 +247,31 @@ public actor QuorumAPIClient {
         try await send(method: "POST", path: "/api/v1/accounts/\(id)/test")
     }
 
-    public func getQuotas() async throws -> QuotaOverview {
-        try await send(method: "GET", path: "/api/v1/quotas")
+    public func getQuotas(includeDiscovered: Bool = false) async throws -> QuotaOverview {
+        let query = includeDiscovered ? "?includeDiscovered=true" : ""
+        return try await send(method: "GET", path: "/api/v1/quotas\(query)")
+    }
+
+    public func getProviderQuotas(refresh: Bool = false) async throws -> QuotaOverview {
+        let query = refresh ? "?refresh=true" : ""
+        return try await send(method: "GET", path: "/api/v1/quotas/providers\(query)")
     }
 
     public func getQuotaHistory(accountId: String, window: String = "24h", bucket: String = "1h") async throws -> QuotaHistory {
         try await send(method: "GET", path: "/api/v1/quotas/\(accountId)/history?window=\(window)&bucket=\(bucket)")
     }
 
-    public func refreshQuotas(accountIds: [String]? = nil) async throws {
-        struct Payload: Encodable { let accountIds: [String]? }
-        let _: EmptyResponse = try await send(method: "POST", path: "/api/v1/quotas/refresh", body: Payload(accountIds: accountIds), allowEmpty: true)
+    public func refreshQuotas(accountIds: [String]? = nil, includeDiscovered: Bool? = nil) async throws {
+        struct Payload: Encodable {
+            let accountIds: [String]?
+            let includeDiscovered: Bool?
+        }
+        let _: EmptyResponse = try await send(
+            method: "POST",
+            path: "/api/v1/quotas/refresh",
+            body: Payload(accountIds: accountIds, includeDiscovered: includeDiscovered),
+            allowEmpty: true
+        )
     }
 
     public func listApprovals(state: String? = nil) async throws -> [Approval] {

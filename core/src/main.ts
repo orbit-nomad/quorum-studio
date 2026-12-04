@@ -13,7 +13,10 @@ import { ApiError,Repo,encode } from './store/repo.ts';
 import { Accounts,cliAdapters } from './gateway/accounts.ts';
 import { Keychain } from './gateway/keychain.ts';
 import type { SecretStore } from './gateway/keychain.ts';
-import { Quotas } from './gateway/quota.ts';
+import { computeWindowPace, Quotas } from './gateway/quota.ts';
+import { discoverProviders, discoveryCacheMs, probeTimeout } from './gateway/providers/index.ts';
+import type { QuotaProbeOptions } from './gateway/providers/index.ts';
+import { abortable } from './gateway/providers/http.ts';
 import { Adapters } from './agents/adapter.ts';
 import { CodexAdapter } from './agents/codex.ts';
 import { CliAdapter } from './agents/cli.ts';
@@ -28,7 +31,7 @@ import { Approvals,Tools,RunTokens,decision,equalSecret } from './tools/invoke.t
 import type { Caller,ToolExecutor } from './tools/invoke.ts';
 import { Research } from './tools/research.ts';
 import { toolInputs } from './protocol/index.ts';
-import type { AdapterKind,Capability,Endpoint,Health,JsonValue,SyncSettings,SyncSettingsPatch,SyncStatus,Workspace } from './protocol/index.ts';
+import type { Account,AdapterKind,Capability,Endpoint,Health,JsonValue,SyncSettings,SyncSettingsPatch,SyncStatus,Workspace } from './protocol/index.ts';
 import { Pairing,loadIdentity } from './sync/pairing.ts';
 import { Bonjour,localAddresses,tailscale } from './sync/discovery.ts';
 import { tlsIdentity } from './sync/tls.ts';
@@ -67,7 +70,7 @@ function adapterSet(repo:Repo,config:Config,overrides?:Adapters) {
   return {adapters,codex,bridge};
 }
 
-export async function startDaemon(options:{home?:string;config?:Config;secrets?:SecretStore;adapters?:Adapters;loopbackPort?:number}={}) {
+export async function startDaemon(options:{home?:string;config?:Config;secrets?:SecretStore;adapters?:Adapters;loopbackPort?:number;quotaProbes?:QuotaProbeOptions}={}) {
   const home=resolve(options.home ?? defaultHome());
   const config=options.config ?? await loadConfig(home);
   const secrets=options.secrets ?? new Keychain();
@@ -83,7 +86,8 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
   if(config.bridge.enabled && !await secrets.get('studio.quorum.bridge','path'))await secrets.set('studio.quorum.bridge','path',randomBytes(32).toString('base64url'));
   const repo=new Repo(openDatabase(join(home,'quorum.db')));
   const git=new GitManager(repo,home),locks=new WorkspaceLocks(repo),terminals=new Terminals(repo),approvals=new Approvals(repo);
-  const accounts=new Accounts(repo,secrets,home),quotas=new Quotas(repo),tokens=new RunTokens(),research=new Research(repo,git,secrets,home);
+  const quotaOptions=options.quotaProbes ?? {};
+  const accounts=new Accounts(repo,secrets,home),quotas=new Quotas(repo,Date.now,quotaOptions),tokens=new RunTokens(),research=new Research(repo,git,secrets,home);
   const {adapters,codex,bridge}=adapterSet(repo,config,options.adapters);
   const loopbackPort=options.loopbackPort ?? config.server.loopbackPort;
   let port=loopbackPort;
@@ -248,20 +252,27 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
   };
   const tools=new Tools(repo,approvals,key=>engine.workspace(key),execute,(binding,active)=>engine.toolApproval(binding,active));
   const pendingProbes=new Map<string,Promise<boolean>>();
-  const runProbe=async(accountId:string)=>{
+  const recentProbes=new Map<string,{at:number;accountUpdatedAt:number}>();
+  const runProbe=async(account:Account,signal:AbortSignal)=>{
     if(lifecycle.signal.aborted)return false;
-    const account=accounts.get(accountId);
-    const resolved=await accounts.resolve(account,account.models[0] ?? '');
-    if(lifecycle.signal.aborted)return false;
+    const resolved=await abortable(accounts.resolve(account,account.models[0] ?? ''),signal);
+    if(signal.aborted)return false;
     if(account.balanceProbe.kind==='codex_app_server') {
-      const windows=await codex.limits(resolved.env,lifecycle.signal);
-      if(lifecycle.signal.aborted)return false;
-      quotas.samples(account,windows);
+      const windows=await abortable(codex.limits(resolved.env,signal),signal);
+      if(signal.aborted)return false;
+      const now=Date.now();
+      const enriched=windows.map(window=>{
+        const windowMinutes=window.window==='5h' ? 300 : window.window==='7d' ? 10080 : undefined;
+        const pace=windowMinutes && window.resetAt!==undefined ?
+          computeWindowPace(window.usedPercent,windowMinutes,window.resetAt,now) : undefined;
+        return {...window,windowMinutes,...pace};
+      });
+      if(enriched.length)quotas.saveProbe(account,{windows:enriched,source:'cli_status',sourceLabel:'codex-app-server'});
       return windows.length>0;
     }
     if(account.kind==='official_cli' && account.balanceProbe.kind==='none'){
       const adapter=(Object.entries(cliAdapters).find(([,tool])=>tool===account.cliTool)?.[0]) as AdapterKind|undefined;
-      return adapter ? (await adapters.available(adapter,lifecycle.signal)).ok : false;
+      return adapter ? (await abortable(adapters.available(adapter,signal),signal)).ok : false;
     }
     if(account.balanceProbe.kind==='none')return Boolean(resolved.secret);
     return quotas.probe(resolved,lifecycle.signal);
@@ -269,7 +280,12 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
   const probe=(accountId:string):Promise<boolean>=>{
     const existing=pendingProbes.get(accountId);
     if(existing)return existing;
-    const task=runProbe(accountId).finally(()=>pendingProbes.delete(accountId));
+    const account=accounts.get(accountId);
+    const signal=probeTimeout(quotaOptions,lifecycle.signal);
+    const task=runProbe(account,signal).finally(()=>{
+      pendingProbes.delete(accountId);
+      if(!lifecycle.signal.aborted)recentProbes.set(accountId,{at:Date.now(),accountUpdatedAt:account.updatedAt});
+    });
     pendingProbes.set(accountId,task);
     return task;
   };
@@ -281,8 +297,55 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
       void probe(account.id).catch(()=>{});
     }
   };
+  let discovery:{items:Account[];expires:number}|undefined;
+  let pendingDiscovery:{work:Promise<Account[]>;ids?:string[]}|undefined;
+  const overviewDeadline=()=>AbortSignal.any([lifecycle.signal,AbortSignal.timeout((quotaOptions.timeoutMs ?? 5000)+1000)]);
+  const discovered=(force:boolean,ids?:string[]):Promise<Account[]>=>{
+    if(pendingDiscovery) {
+      const pending=pendingDiscovery;
+      // A targeted refresh only covers the explicitly selected providers.
+      return pending.ids && (!ids || ids.some(id=>!pending.ids!.includes(id))) ?
+        pending.work.then(()=>discovered(force,ids)) : pending.work;
+    }
+    if(!force && discovery && discovery.expires>Date.now())return Promise.resolve(discovery.items);
+    if(lifecycle.signal.aborted)return Promise.resolve(discovery?.items ?? []);
+    const now=Date.now(),signal=overviewDeadline();
+    const work=async()=>{
+      const found=await discoverProviders(quotaOptions,signal,now);
+      await Promise.all(found.filter(item=>!ids || ids.includes(item.account.id)).map(item=>quotas.probe(item,signal)));
+      const items=found.map(item=>item.account);
+      if(!signal.aborted && !ids)discovery={items,expires:Date.now()+discoveryCacheMs};
+      return items;
+    };
+    const pending=abortable(work(),signal).catch(()=>discovery?.items ?? []).finally(()=>{pendingDiscovery=undefined;});
+    pendingDiscovery={work:pending,...(ids ? {ids} : {})};
+    track(pending);
+    return pending;
+  };
+  const quotaProviders=async(configured:Account[],force:boolean)=>{
+    const signal=overviewDeadline();
+    const now=Date.now();
+    const queue=configured.filter(account=>{
+      const recent=recentProbes.get(account.id);
+      return account.enabled && account.balanceProbe.kind!=='none' &&
+        (force || recent?.accountUpdatedAt!==account.updatedAt || now-recent.at>=discoveryCacheMs);
+    });
+    const worker=async()=>{
+      while(!signal.aborted && queue.length) {
+        const account=queue.shift()!;
+        try {await abortable(probe(account.id),signal);}catch{}
+      }
+    };
+    const localQuota=abortable(discovered(force),signal).catch(()=>discovery?.items ?? []);
+    const [local]=await Promise.all([localQuota,...Array.from({length:Math.min(6,queue.length)},worker)]);
+    return quotas.overview([...configured,...local]);
+  };
   const router=new Router(routes({repo,engine,
-    accounts,quotas,git,terminals,approvals,tools,bridge,pairing,health,syncStatus:status,updateSync,refresh:ids=>refresh(ids ?? accounts.all().map(account=>account.id)),
+    accounts,quotas,git,terminals,approvals,tools,bridge,pairing,health,syncStatus:status,updateSync,quotaProviders,
+    refresh:(ids,includeDiscovered)=>{
+      refresh(ids ?? accounts.all().map(account=>account.id));
+      if(includeDiscovered)void discovered(true,ids);
+    },
     testAccount:key=>accounts.test(key,()=>probe(key))}),repo,(candidate,transport):Caller|undefined=>{
     if(transport==='loopback'){
       if(equalSecret(token,candidate))return {id:'local',name:'This Mac',scope:'full',local:true};

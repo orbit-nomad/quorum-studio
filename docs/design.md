@@ -1,8 +1,9 @@
 # Quorum Studio — Cross-Platform Design Specification (`docs/design.md`)
 
 > **Author:** Antigravity (`Gemini 4 Neon High`)  
-> **Scope:** Native macOS · iOS (iPhone) · watchOS (Apple Watch)  
-> **Surface Mode:** **Operate** (precision, scanability, calm authority, zero clutter — brand lives in typography, optical depth, quota glow, and fluid spring physics)
+> **Scope:** Native macOS 26 · iOS 26 (iPhone) · watchOS 26 (Apple Watch)  
+> **Material System:** Official **Apple Liquid Glass** (`glassEffect(_:in:)`, `GlassEffectContainer`, `glassEffectID`, `.buttonStyle(.glass / .glassProminent)`, `scrollEdgeEffectStyle(.soft)`, `backgroundExtensionEffect()`, and `NSGlassEffectView`) + **CodexBar** frosted multi-AI telemetry cards  
+> **Surface Mode:** **Operate** (precision, scanability, calm authority, zero clutter — brand lives in optical Liquid Glass refraction, typography, quota pace markers, and fluid spring physics)
 
 ---
 

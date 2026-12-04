@@ -23,7 +23,7 @@ public struct PipelineEditorView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Header
+            // Liquid Glass Header Bar
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Custom Agent Orchestration Center")
@@ -35,15 +35,14 @@ public struct PipelineEditorView: View {
                 }
                 Spacer()
                 Button("Done") { dismiss() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
             }
             .padding(16)
 
-            Divider().opacity(0.4)
+            Divider().opacity(0.32)
 
             if let doc = store.activeWorkflowDoc {
-                HSplitView {
-                    // Node List & Topology
+                NavigationSplitView {
                     List(doc.definition.nodes, selection: $editorState.selectedNodeId) { node in
                         HStack(spacing: 10) {
                             Image(systemName: QuorumTheme.agentSymbol(node.primaryAgentAlias))
@@ -70,17 +69,17 @@ public struct PipelineEditorView: View {
                                 Task { await store.previewDeleteWorkflowNode(nodeId: node.id) }
                             } label: {
                                 Image(systemName: "trash")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: 11.5))
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(QuorumTheme.severityColor(.red, scheme: scheme))
+                            .buttonStyle(.glass)
+                            .controlSize(.mini)
+                            .tint(QuorumTheme.severityColor(.red, scheme: scheme))
                             .help("Preview deleting this node and rewiring dependencies")
                         }
                         .padding(.vertical, 4)
                     }
-                    .frame(minWidth: 320)
-
-                    // Right Details + Deletion Preview
+                    .navigationSplitViewColumnWidth(min: 310, ideal: 340, max: 400)
+                } detail: {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if let plan = store.activeDeletionPlan {
@@ -99,8 +98,8 @@ public struct PipelineEditorView: View {
                                                 .font(.system(size: 11, design: .monospaced))
                                                 .foregroundStyle(QuorumTheme.inkSecondary(scheme))
                                         }
-                                        .padding(8)
-                                        .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 8))
+                                        .padding(10)
+                                        .quorumGlassCard(.regular, cornerRadius: 12)
                                     }
                                 }
                             }
@@ -114,16 +113,16 @@ public struct PipelineEditorView: View {
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(QuorumTheme.inkSecondary(scheme))
                             }
-                            .padding(12)
-                            .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 10))
+                            .padding(14)
+                            .quorumGlassCard(.regular, cornerRadius: 14)
                         }
                         .padding(16)
                     }
-                    .frame(minWidth: 360)
+                    .quorumScrollEdgeRefraction()
                 }
             }
         }
-        .background(QuorumTheme.canvas(scheme))
+        .background(QuorumAmbientBackdrop())
     }
 
     private func deletionPreviewCard(_ plan: NodeDeletionPlan) -> some View {
@@ -152,22 +151,23 @@ public struct PipelineEditorView: View {
                     .foregroundStyle(QuorumTheme.severityColor(.green, scheme: scheme))
             }
 
-            HStack {
-                Button("Cancel") {
-                    store.activeDeletionPlan = nil
+            GlassEffectContainer(spacing: 8) {
+                HStack {
+                    Button("Cancel") {
+                        store.activeDeletionPlan = nil
+                    }
+                    .buttonStyle(.glass)
+                    Spacer()
+                    Button("Confirm Delete & Rewire", role: .destructive) {
+                        Task { await store.confirmDeleteWorkflowNode(nodeId: plan.nodeId) }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(tint)
+                    .disabled(!valid)
                 }
-                .buttonStyle(.bordered)
-                Spacer()
-                Button("Confirm Delete & Rewire", role: .destructive) {
-                    Task { await store.confirmDeleteWorkflowNode(nodeId: plan.nodeId) }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(tint)
-                .disabled(!valid)
             }
         }
-        .padding(12)
-        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(tint.opacity(0.45), lineWidth: 1))
+        .padding(14)
+        .quorumGlassCard(.tinted(tint), cornerRadius: 16)
     }
 }

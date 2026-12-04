@@ -1210,7 +1210,9 @@ public struct TerminalInfo: Codable, Sendable, Hashable, Identifiable {
 // MARK: - Accounts & Quotas
 
 public enum Provider: String, WireEnum {
-    case openai, anthropic, google, deepseek, openrouter, custom
+    case openai, anthropic, google, gemini, deepseek, openrouter
+    case copilot, cursor, antigravity, kimi, minimax, zai, vertexai, ollama
+    case custom
     case unknown = "__unknown__"
 }
 
@@ -1240,6 +1242,15 @@ public enum BalanceProbeKind: String, WireEnum {
     case deepseekBalance = "deepseek_balance"
     case codexAppServer = "codex_app_server"
     case customJson = "custom_json"
+    case geminiOauth = "gemini_oauth"
+    case claudeOauth = "claude_oauth"
+    case codexOauth = "codex_oauth"
+    case antigravityLocal = "antigravity_local"
+    case copilotApi = "copilot_api"
+    case cursorApi = "cursor_api"
+    case kimiApi = "kimi_api"
+    case minimaxApi = "minimax_api"
+    case zaiApi = "zai_api"
     case unknown = "__unknown__"
 }
 
@@ -1434,6 +1445,16 @@ public enum QuotaSource: String, WireEnum {
     case rateLimitHeaders = "rate_limit_headers"
     case cliStatus = "cli_status"
     case ledgerEstimate = "ledger_estimate"
+    case oauthApi = "oauth_api"
+    case localProbe = "local_probe"
+    case unknown = "__unknown__"
+}
+
+public enum PaceStatus: String, WireEnum {
+    case behind
+    case onTrack = "on_track"
+    case ahead
+    case deficit
     case unknown = "__unknown__"
 }
 
@@ -1442,19 +1463,103 @@ public enum Confidence: String, WireEnum {
     case unknown = "__unknown__"
 }
 
-public struct QuotaWindow: Codable, Sendable, Hashable {
+public struct QuotaWindow: Codable, Sendable, Hashable, Identifiable {
+    public var id: String { "\(window.rawValue)|\(label ?? "")|\(modelId ?? "")" }
     public let window: QuotaWindowKind
     public let label: String?
     public let usedPercent: Double
     public let resetAt: Int64?
     public let source: QuotaSource
+    public let windowMinutes: Int64?
+    public let resetDescription: String?
+    public let modelId: String?
+    public let pacePercent: Double?
+    public let paceStatus: PaceStatus?
 
-    public init(window: QuotaWindowKind, label: String? = nil, usedPercent: Double, resetAt: Int64? = nil, source: QuotaSource) {
+    public var remainingPercent: Double {
+        max(0, min(100, 100.0 - usedPercent))
+    }
+
+    public var displayTitle: String {
+        if let label, !label.isEmpty { return label }
+        switch window {
+        case .h5: return "Session (5h)"
+        case .h24: return "Daily (24h)"
+        case .d7: return "Weekly"
+        case .d30: return "Monthly"
+        case .rpm: return "Requests / min"
+        case .tpm: return "Tokens / min"
+        case .billingPeriod: return "Billing"
+        case .custom, .unknown: return "Quota"
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case window, label, usedPercent, resetAt, source
+        case windowMinutes, resetDescription, modelId, pacePercent, paceStatus
+    }
+
+    public init(
+        window: QuotaWindowKind, label: String? = nil, usedPercent: Double,
+        resetAt: Int64? = nil, source: QuotaSource,
+        windowMinutes: Int64? = nil, resetDescription: String? = nil,
+        modelId: String? = nil, pacePercent: Double? = nil, paceStatus: PaceStatus? = nil
+    ) {
         self.window = window
         self.label = label
         self.usedPercent = usedPercent
         self.resetAt = resetAt
         self.source = source
+        self.windowMinutes = windowMinutes
+        self.resetDescription = resetDescription
+        self.modelId = modelId
+        self.pacePercent = pacePercent
+        self.paceStatus = paceStatus
+    }
+}
+
+public struct QuotaIdentity: Codable, Sendable, Hashable {
+    public let accountEmail: String?
+    public let organization: String?
+    public let plan: String?
+    public let loginMethod: String?
+
+    public init(accountEmail: String? = nil, organization: String? = nil, plan: String? = nil, loginMethod: String? = nil) {
+        self.accountEmail = accountEmail
+        self.organization = organization
+        self.plan = plan
+        self.loginMethod = loginMethod
+    }
+}
+
+public struct QuotaCredits: Codable, Sendable, Hashable {
+    public let remaining: Double?
+    public let limit: Double?
+    public let unit: String?
+    public let unlimited: Bool?
+
+    public init(remaining: Double? = nil, limit: Double? = nil, unit: String? = nil, unlimited: Bool? = nil) {
+        self.remaining = remaining
+        self.limit = limit
+        self.unit = unit
+        self.unlimited = unlimited
+    }
+}
+
+public struct ProviderHealthStatus: Codable, Sendable, Hashable {
+    public enum Indicator: String, WireEnum {
+        case operational, degraded, outage, unknown
+        public static var unknownCase: Indicator { .unknown }
+    }
+
+    public let indicator: Indicator
+    public let description: String?
+    public let updatedAt: Int64?
+
+    public init(indicator: Indicator = .operational, description: String? = nil, updatedAt: Int64? = nil) {
+        self.indicator = indicator
+        self.description = description
+        self.updatedAt = updatedAt
     }
 }
 
@@ -1509,10 +1614,20 @@ public struct QuotaSnapshot: Codable, Sendable, Hashable, Identifiable {
     public let confidence: Confidence
     public let sampledAt: Int64
     public let staleAt: Int64
+    public let identity: QuotaIdentity?
+    public let credits: QuotaCredits?
+    public let providerStatus: ProviderHealthStatus?
+    public let sourceLabel: String?
+    public let error: String?
+
+    public var remainingPercent: Double? {
+        usedPercent.map { max(0, min(100, 100.0 - $0)) }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case accountId, provider, label, usedPercent, severity, exhausted, windows
         case balance, burnRate, projectedExhaustAt, primarySource, confidence, sampledAt, staleAt
+        case identity, credits, providerStatus, sourceLabel, error
     }
 
     public init(
@@ -1520,7 +1635,9 @@ public struct QuotaSnapshot: Codable, Sendable, Hashable, Identifiable {
         severity: Severity, exhausted: Bool = false, windows: [QuotaWindow] = [],
         balance: Money? = nil, burnRate: BurnRate? = nil, projectedExhaustAt: Int64? = nil,
         primarySource: QuotaSource = .ledgerEstimate, confidence: Confidence = .high,
-        sampledAt: Int64, staleAt: Int64
+        sampledAt: Int64, staleAt: Int64,
+        identity: QuotaIdentity? = nil, credits: QuotaCredits? = nil,
+        providerStatus: ProviderHealthStatus? = nil, sourceLabel: String? = nil, error: String? = nil
     ) {
         self.accountId = accountId
         self.provider = provider
@@ -1536,6 +1653,11 @@ public struct QuotaSnapshot: Codable, Sendable, Hashable, Identifiable {
         self.confidence = confidence
         self.sampledAt = sampledAt
         self.staleAt = staleAt
+        self.identity = identity
+        self.credits = credits
+        self.providerStatus = providerStatus
+        self.sourceLabel = sourceLabel
+        self.error = error
     }
 }
 

@@ -174,4 +174,38 @@ struct WireFixtureTests {
         }
         #expect(files.isEmpty || decodedCount > 0)
     }
+
+    @Test("Decodes enriched CodexBar-style Gemini QuotaSnapshot with pace, identity, credits, and remainingPercent")
+    func decodesEnrichedGeminiQuotaSnapshot() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let fixtureURL = testFileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("core/test/fixtures/wire/QuotaSnapshot.enriched.json")
+
+        let data = try Data(contentsOf: fixtureURL)
+        let snap = try decoder.decode(QuotaSnapshot.self, from: data)
+        #expect(snap.accountId == "discovered-gemini")
+        #expect(snap.provider == .gemini)
+        #expect(snap.usedPercent == 75)
+        #expect(snap.remainingPercent == 25)
+        #expect(snap.primarySource == .oauthApi)
+        #expect(snap.sourceLabel == "oauth-api")
+        #expect(snap.identity?.accountEmail == "gemini@example.com")
+        #expect(snap.identity?.plan == "Workspace")
+        #expect(snap.credits?.remaining == 10)
+        #expect(snap.credits?.limit == 20)
+        #expect(snap.providerStatus?.indicator == .operational)
+
+        let proWindow = try #require(snap.windows.first)
+        #expect(proWindow.label == "Pro")
+        #expect(proWindow.windowMinutes == 1440)
+        #expect(proWindow.modelId == "gemini-2.5-pro")
+        #expect(proWindow.pacePercent == 75)
+        #expect(proWindow.paceStatus == .onTrack)
+        #expect(proWindow.resetDescription == "Resets in 6h")
+        #expect(proWindow.remainingPercent == 25)
+    }
 }

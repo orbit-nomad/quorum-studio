@@ -189,11 +189,13 @@ export interface TerminalInfo {
 }
 
 // ───────────── 2.5.7 Accounts ─────────────
-export type Provider = 'openai' | 'anthropic' | 'google' | 'deepseek' | 'openrouter' | 'custom';
+export type Provider = 'openai' | 'anthropic' | 'google' | 'deepseek' | 'openrouter' | 'custom'
+  | 'gemini' | 'copilot' | 'cursor' | 'antigravity' | 'kimi' | 'minimax' | 'zai' | 'vertexai' | 'ollama';
 export type AccountKind = 'official_cli' | 'official_api' | 'relay';
 export type ApiDialect = 'openai' | 'anthropic' | 'gemini';
 export type CliTool = 'codex' | 'claude' | 'gemini' | 'agy' | 'deepseek';
-export type BalanceProbeKind = 'none' | 'openai_billing' | 'newapi_user' | 'litellm_key' | 'openrouter_key' | 'deepseek_balance' | 'codex_app_server' | 'custom_json';
+export type BalanceProbeKind = 'none' | 'openai_billing' | 'newapi_user' | 'litellm_key' | 'openrouter_key' | 'deepseek_balance' | 'codex_app_server' | 'custom_json'
+  | 'gemini_oauth' | 'claude_oauth' | 'codex_oauth' | 'antigravity_local' | 'copilot_api' | 'cursor_api' | 'kimi_api' | 'minimax_api' | 'zai_api';
 export interface BalanceProbe {
   kind: BalanceProbeKind;
   url?: string;                         // custom_json, or override of default path
@@ -227,8 +229,12 @@ export interface AccountTestResult { ok: boolean; latencyMs: number; model?: str
 
 // ───────────── 2.5.8 Quotas ─────────────
 export type Severity = 'green' | 'yellow' | 'red' | 'gray';
-export type QuotaSource = 'balance_api' | 'rate_limit_headers' | 'cli_status' | 'ledger_estimate';
-export interface QuotaWindow { window: QuotaWindowKind; label?: string; usedPercent: number; resetAt?: EpochMs; source: QuotaSource }
+export type QuotaSource = 'balance_api' | 'rate_limit_headers' | 'cli_status' | 'ledger_estimate' | 'oauth_api' | 'local_probe';
+export type QuotaPaceStatus = 'behind' | 'on_track' | 'ahead' | 'deficit';
+export interface QuotaWindow {
+  window: QuotaWindowKind; label?: string; usedPercent: number; resetAt?: EpochMs; source: QuotaSource;
+  windowMinutes?: number | undefined; resetDescription?: string; modelId?: string | undefined; pacePercent?: number; paceStatus?: QuotaPaceStatus;
+}
 export interface Money { amount: number; currency: 'USD' | 'CNY' | 'credits' }
 export interface QuotaSnapshot {
   accountId: string; provider: Provider; label: string;
@@ -239,6 +245,11 @@ export interface QuotaSnapshot {
   projectedExhaustAt?: EpochMs;
   primarySource: QuotaSource; confidence: 'exact' | 'high' | 'estimate';
   sampledAt: EpochMs; staleAt: EpochMs;
+  identity?: { accountEmail?: string | undefined; organization?: string | undefined; plan?: string | undefined; loginMethod?: string | undefined } | undefined;
+  credits?: { remaining?: number | undefined; limit?: number | undefined; unit?: string | undefined; unlimited?: boolean | undefined } | undefined;
+  providerStatus?: { indicator: 'operational' | 'degraded' | 'outage' | 'unknown'; description?: string; updatedAt?: EpochMs };
+  sourceLabel?: string;
+  error?: string;
 }
 export interface QuotaOverview { items: QuotaSnapshot[]; overall: { severity: Severity; maxUsedPercent?: number; accountId?: string } }
 export interface QuotaHistoryPoint { t: EpochMs; inputTokens: number; outputTokens: number; costUsd?: number; usedPercent?: number }

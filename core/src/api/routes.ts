@@ -18,7 +18,9 @@ import type { Route,RouteContext } from './http.ts';
 interface Services {
   repo:Repo; engine:Engine; accounts:Accounts; quotas:Quotas; git:GitManager; terminals:Terminals; approvals:Approvals;
   tools:Tools; bridge:BridgeAdapter; pairing:Pairing; health:()=>wire.Health; syncStatus:()=>wire.SyncStatus;
-  updateSync:(patch:wire.SyncSettingsPatch)=>Promise<wire.SyncStatus>; refresh:(accountIds?:string[])=>void;
+  updateSync:(patch:wire.SyncSettingsPatch)=>Promise<wire.SyncStatus>;
+  quotaProviders:(accounts:wire.Account[], force:boolean)=>Promise<wire.QuotaOverview>;
+  refresh:(accountIds?:string[],includeDiscovered?:boolean)=>void;
   testAccount:(id:string)=>Promise<wire.AccountTestResult>;
 }
 
@@ -187,16 +189,26 @@ export function routes(s:Services):Route[] {
       {command,cols:100,rows:30,env:resolved.env});
   },{transport:'loopback',bodySchema:jsonObject,status:201});
 
-  add('GET','/quotas',approve,()=>{
+  add('GET','/quotas/providers',approvalWrite,c=>s.quotaProviders(accounts.all(),c.query.get('refresh')==='true'));
+  add('GET','/quotas',approve,c=>{
     const activeIds=engine.activeQuotaAccounts();
     const all=accounts.all();
-    return quotas.overview(activeIds.size ? all.filter(account=>activeIds.has(account.id)):all);
+    const selected=activeIds.size ? all.filter(account=>activeIds.has(account.id)):all;
+    if (c.query.get('includeDiscovered')==='true') {
+      if (!approvalWrite.includes(c.caller.scope)) throw new ApiError(403,'forbidden','Provider discovery requires approve scope');
+      return s.quotaProviders(selected,c.query.get('refresh')==='true');
+    }
+    return quotas.overview(selected);
   });
   add('GET','/quotas/:id/history',approve,c=>{
     const key=idParam(c);accounts.get(key);
     return quotas.history(key,option(c.query,'window',['24h','7d','30d'],'24h'),option(c.query,'bucket',['5m','1h','1d'],'1h'));
   });
-  post('/quotas/refresh',c=>s.refresh(c.body<{accountIds?:string[]}>().accountIds),z.strictObject({accountIds:z.array(z.string()).optional()}),202);
+  const refreshQuotas=z.strictObject({accountIds:z.array(z.string()).optional(),includeDiscovered:z.boolean().optional()});
+  post('/quotas/refresh',c=>{
+    const {accountIds,includeDiscovered}=c.body<z.infer<typeof refreshQuotas>>();
+    s.refresh(accountIds,includeDiscovered);
+  },refreshQuotas,202);
   add('GET','/approvals',approve,c=>{
     const state=c.query.has('state') ? option(c.query,'state',['pending','resolved'],'pending') : undefined;
     return page(approvals.list(state),c.query);
