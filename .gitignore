@@ -7,5 +7,5 @@ apple/*.xcodeproj/
 *.db
 *.db-wal
 *.db-shm
-.quorum/
+.quorum/*
 !.quorum/verify.sh
