@@ -2,12 +2,16 @@ import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { dirname, join } from 'node:path';
-import { writeFile } from 'node:fs/promises';
+import { readFile,writeFile } from 'node:fs/promises';
+import { z } from 'zod';
 import type { AgentAdapter, AgentEventSink, AgentRunRequest, AgentRunResult } from './adapter.ts';
 import { usageFrom } from './adapter.ts';
 import { cliExhaustion } from '../gateway/quota.ts';
 
 type Kind = 'claude_cli'|'agy_cli'|'gemini_cli'|'deepseek_cli';
+const mcpConfigSchema=z.object({mcpServers:z.object({quorum:z.object({
+  command:z.string().min(1),args:z.array(z.string()),env:z.object({QUORUM_URL:z.string().min(1),QUORUM_TOKEN:z.string().min(1)}),
+})})});
 const commands = { claude_cli:'claude',agy_cli:'agy',gemini_cli:'gemini',deepseek_cli:'dsh' };
 
 export class CliAdapter implements AgentAdapter {
@@ -52,7 +56,38 @@ export class CliAdapter implements AgentAdapter {
       args=this.#args.map(arg=>arg.replace(/\{([A-Za-z]+)\}/g,(match,key:string)=>values[key] ?? match));
     }
     if (signal.aborted) return { status:'interrupted',finalText:'' };
-    const child = spawn(this.#command,args,{ cwd:req.cwd,env:{...process.env,...req.account?.env,...req.env,NO_COLOR:'1'},detached:true });
+    const env={...process.env,...req.account?.env,...req.env,NO_COLOR:'1'} as NodeJS.ProcessEnv;
+    if(req.tools?.length) {
+      try {
+        if(!req.mcpConfigPath)throw new Error('Missing run MCP configuration');
+        const {mcpServers:{quorum}}=mcpConfigSchema.parse(JSON.parse(await readFile(req.mcpConfigPath,'utf8')));
+        const runDir=dirname(req.mcpConfigPath);
+        if(this.kind==='gemini_cli') {
+          const serverName='quorum_'+req.runId.slice(-12).replace(/[^A-Za-z0-9_-]/g,'_');
+          const configPath=join(runDir,'gemini-mcp.json');
+          const original=env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH ??
+            (process.platform==='darwin' ? '/Library/Application Support/GeminiCli/system-defaults.json':'/etc/gemini-cli/system-defaults.json');
+          const defaults=await readFile(original,'utf8').then(text=>z.record(z.string(),z.unknown()).parse(JSON.parse(text)),error=>{
+            if(error.code==='ENOENT')return {};
+            throw error;
+          });
+          await writeFile(configPath,JSON.stringify({...defaults,mcpServers:{[serverName]:quorum}}),{mode:0o600});
+          env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH=configPath;
+          args.push('--allowed-mcp-server-names',serverName);
+        } else if(this.kind==='deepseek_cli') {
+          const patch=join(runDir,'deepseek-mcp.json');
+          await writeFile(patch,JSON.stringify([{insert:[{id:'quorum-run-mcp',name:'@deepseek-ai/dsh-mcp-client',
+            config:{transport:'stdio',serverName:'quorum',cwd:runDir,...quorum,failOnStartupError:true}}]}]),{mode:0o600});
+          args.unshift('--patch',patch);
+        } else if(!args.includes(req.mcpConfigPath)) {
+          args.push(this.kind==='claude_cli' ? '--mcp-config':'--settings',req.mcpConfigPath);
+        }
+      } catch {
+        return {status:'failed',finalText:'',errorCode:'E_ADAPTER_CRASH',errorMessage:'Could not configure the requested CLI tools'};
+      }
+    }
+    if (signal.aborted) return {status:'interrupted',finalText:''};
+    const child = spawn(this.#command,args,{cwd:req.cwd,env,detached:true});
     if(child.pid)req.onProcess?.(child.pid);
     let finalText = '', errorText = '', structured: unknown, failed = false, exhausted = false;
     let term: NodeJS.Timeout | undefined, kill: NodeJS.Timeout | undefined;

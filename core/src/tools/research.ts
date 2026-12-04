@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { z } from 'zod';
 import { toolInputs } from '../protocol/index.ts';
-import type { Checkpoint, ExperimentRun, ExperimentSpec, Paper, Workspace } from '../protocol/index.ts';
+import type { Checkpoint, ExperimentRun, ExperimentSpec, WorkflowDefinition, Paper, Workspace } from '../protocol/index.ts';
 import { ApiError, canonical, decode, digest, encode, id, requireValue } from '../store/repo.ts';
 import type { Repo } from '../store/repo.ts';
 import type { SecretStore } from '../gateway/keychain.ts';
@@ -77,10 +77,33 @@ export class Research {
     return {papers:papers.slice(0,limit)};
   }
 
-  #spec(taskId: string): ExperimentSpec {
-    const row=requireValue(this.#repo.get("SELECT body_json,created_at FROM artifacts WHERE task_id=? AND kind='experiment_spec' AND superseded_by IS NULL ORDER BY rowid DESC LIMIT 1",taskId),'Approved experiment spec');
-    if (!this.#repo.get("SELECT id FROM approvals WHERE task_id=? AND kind='gate' AND state='allowed' AND requested_at>=?",taskId,Number(row.created_at))) throw new ApiError(403,'forbidden','Experiment needs an approved spec');
-    return decode(row.body_json);
+  authorize(taskId:string,ws:Workspace,input:Run): ExperimentSpec {
+    const task=this.#repo.get("SELECT overrides_json FROM tasks WHERE id=? AND (workspace_id=? OR EXISTS (SELECT 1 FROM task_lanes WHERE task_id=tasks.id AND workspace_id=?))",taskId,ws.id,ws.id);
+    if (!task) throw new ApiError(403,'forbidden','Experiment task does not belong to this workspace');
+    const row=this.#repo.get("SELECT node_id,body_json,created_at FROM artifacts WHERE task_id=? AND kind='experiment_spec' AND superseded_by IS NULL ORDER BY rowid DESC LIMIT 1",taskId);
+    if (!row) throw new ApiError(403,'forbidden','Experiment needs an approved spec');
+    const {definition}=decode<{definition:WorkflowDefinition}>(task.overrides_json);
+    const source=String(row.node_id).split('.')[0];
+    const downstream=new Set([source]);
+    let discovered=true;
+    while(discovered) {
+      discovered=false;
+      for(const node of definition.nodes)if(!downstream.has(node.id)&&node.needs.some(parent=>downstream.has(parent))){
+        downstream.add(node.id);discovered=true;
+      }
+    }
+    const gates=new Set(definition.nodes.filter(node=>node.kind==='gate'&&downstream.has(node.id)).map(node=>node.id));
+    const approved=this.#repo.all(`SELECT node_id FROM artifacts
+      WHERE task_id=? AND kind='gate_decision' AND superseded_by IS NULL AND json_extract(body_json,'$.decision') IN ('allow_once','always_allow')
+      AND EXISTS (SELECT 1 FROM approvals WHERE approvals.task_id=artifacts.task_id AND kind='gate' AND state='allowed'
+        AND requested_at>=? AND json_extract(approvals.body_json,'$.nodeId')=artifacts.node_id)`,taskId,Number(row.created_at));
+    if(!approved.some(gate=>gates.has(String(gate.node_id))))throw new ApiError(403,'forbidden','Experiment needs an approved spec');
+    const spec=decode<ExperimentSpec>(row.body_json);
+    if (spec.command!==input.command || spec.envLockPath!==input.envLockPath || spec.configPath!==input.configPath ||
+      canonical(spec.runtime)!==canonical(input.runtime) || !spec.seeds.includes(input.seed) || Object.keys(input.env ?? {}).length) {
+      throw new ApiError(403,'forbidden','Run differs from the approved experiment spec');
+    }
+    return spec;
   }
 
   #save(run: ExperimentRun,ws: Workspace,taskId?: string): void {
@@ -90,9 +113,8 @@ export class Research {
   }
 
   async launch(input: Run,ws: Workspace,checkpoint: Checkpoint,signal: AbortSignal,taskId?: string,backgroundSignal?:AbortSignal): Promise<ExperimentRun> {
-    const spec=taskId ? this.#spec(taskId) : undefined;
-    if (spec && (spec.command!==input.command || spec.envLockPath!==input.envLockPath || spec.configPath!==input.configPath ||
-      canonical(spec.runtime)!==canonical(input.runtime) || !spec.seeds.includes(input.seed) || Object.keys(input.env ?? {}).length)) throw new ApiError(403,'forbidden','Run differs from the approved experiment spec');
+    if (checkpoint.workspaceId!==ws.id || taskId && checkpoint.taskId!==taskId) throw new ApiError(403,'forbidden','Experiment checkpoint is outside the approved task');
+    if (taskId) this.authorize(taskId,ws,input);
     for (const path of [input.configPath,input.envLockPath,input.metricsFile ?? 'metrics.json']) if (path) await workspacePath(ws.path,path);
     const root=join(this.#home,'experiments',id('exp'));
     await mkdir(root,{recursive:true,mode:0o700});
@@ -112,6 +134,7 @@ export class Research {
       const run: ExperimentRun={runId,status:'queued',commitSha:checkpoint.sha,checkpointId:checkpoint.id,configHash,seed:input.seed,
         runtime:input.runtime as ExperimentRun['runtime'],command:input.command,envLock,metrics:{},logsPath:join(root,'run.log'),durationMs:0};
       const booked=this.#repo.transaction(()=>{
+        const spec=taskId ? this.authorize(taskId,ws,input) : undefined;
         const previous=taskId ? this.#repo.all('SELECT body_json FROM experiment_runs WHERE task_id=?',taskId).map(row=>decode<ExperimentRun>(row.body_json)) : [];
         if (spec && (previous.length>=spec.budget.maxRuns || previous.some(item=>item.status==='running' || item.status==='queued'))) throw new ApiError(409,'conflict','Experiment budget or runner is busy');
         const remaining=spec ? spec.budget.maxWallClockMin*60000-previous.reduce((total,item)=>total+item.durationMs,0) : 86400000;

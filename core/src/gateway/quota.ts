@@ -14,9 +14,10 @@ export function severity(usedPercent: number | undefined, exhausted: boolean): S
 
 export function classify(status: number, body: string): 'ok' | 'transient' | 'exhausted' | 'auth' {
   if (status === 401 || status === 403) return 'auth';
+  if (status === 408 || status === 425 || status >= 500) return 'transient';
   if (status === 402 || /insufficient.quota|billing_hard_limit_reached|quota_exceeded|credit balance/i.test(body) ||
       status === 429 && /RESOURCE_EXHAUSTED/.test(body) && /PerDay|per_day/i.test(body)) return 'exhausted';
-  return status === 429 || status === 529 ? 'transient' : 'ok';
+  return status === 429 ? 'transient' : 'ok';
 }
 export const cliExhaustion = /usage limit|you['’]ve hit your (usage )?limit|quota (exceeded|exhausted)|insufficient[_ ]quota|credit balance is too low|RESOURCE_EXHAUSTED|rate limit reached.*(try again|resets?) (at|in)/i;
 

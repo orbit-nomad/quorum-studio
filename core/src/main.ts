@@ -103,7 +103,7 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
   const disconnect=(deviceId:string)=>{virtual.get(deviceId)?.disconnect();virtual.delete(deviceId);};
   const relay:RelayClient=new RelayClient(identity,()=>pairing.relayDevices(),{
     onClose:disconnect,
-    onMessage:(deviceId,message,reply,signal)=>{
+    onMessage:(deviceId,message,reply,signal,bufferedAmount,disconnectRelay)=>{
       if(message.t==='req') {
         if(typeof message.auth!=='string'||typeof message.path!=='string'||typeof message.id!=='string'){
           return;
@@ -116,7 +116,13 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
         const caller=pairing.authenticate(message.auth);
         if(!caller||caller.id!==deviceId){reply({t:'ws_close',code:4001});return;}
         disconnect(deviceId);
-        virtual.set(deviceId,hub.open(caller,{send:frame=>reply({t:'ws_server',frame}),close:code=>{reply({t:'ws_close',code});disconnect(deviceId);},bufferedAmount:()=>0}));
+        let closed=false;
+        const link=hub.open(caller,{send:frame=>reply({t:'ws_server',frame}),close:code=>{
+          closed=true;
+          if(!reply({t:'ws_close',code})&&code===4008)disconnectRelay();
+          disconnect(deviceId);
+        },bufferedAmount});
+        if(!closed)virtual.set(deviceId,link);
       } else if(message.t==='ws_client')virtual.get(deviceId)?.receive(message.frame);
       else if(message.t==='ws_close')disconnect(deviceId);
     },
@@ -211,12 +217,15 @@ export async function startDaemon(options:{home?:string;config?:Config;secrets?:
       case 'quorum_search_papers':return asJson(await research.search(toolInputs.quorum_search_papers.parse(args),signal));
       case 'quorum_run_experiment':{
         const input=toolInputs.quorum_run_experiment.parse(args),ws=requireWorkspace(workspace);
+        const experimentTask=caller.scope==='mcp' ? caller.binding?.taskId : input.taskId ?? (caller.scope==='full' ? taskId:undefined);
+        if (!experimentTask || input.taskId && input.taskId!==experimentTask) throw new ApiError(403,'forbidden','Experiment launch requires its approved task');
+        research.authorize(experimentTask,ws,input);
         const holder=caller.binding?.nodeRunId;
         if(caller.scope==='mcp' && (!holder || ws.lock.holder?.id!==holder))throw new ApiError(403,'forbidden','Experiment launch requires the workspace writer');
         const release=await locks.acquire(ws.id,{kind:holder ? 'node_run':'system',id:holder ?? 'experiment-'+request.callId},{signal});
         try {
-          const checkpoint=await git.checkpoint(ws,'lock_transfer','Experiment input',taskId ? {taskId} : {});
-          return asJson(await research.launch(input,ws,checkpoint,signal,taskId,holder ? tokens.signal(holder) : undefined));
+          const checkpoint=await git.checkpoint(ws,'lock_transfer','Experiment input',{taskId:experimentTask});
+          return asJson(await research.launch(input,ws,checkpoint,signal,experimentTask,holder ? tokens.signal(holder) : undefined));
         } finally {release();}
       }
       case 'quorum_experiment_status':{

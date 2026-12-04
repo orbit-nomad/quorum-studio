@@ -207,7 +207,7 @@ export function routes(s:Services):Route[] {
     const body=c.body<{scope:wire.DeviceScope;ttlSec?:number}>();
     return pairing.offer(body.scope,body.ttlSec);
   },{transport:'loopback',bodySchema:z.strictObject({scope:wire.DeviceScopeSchema,ttlSec:z.int().min(60).max(600).optional()}),status:201});
-  add('POST','/sync/pair',[],c=>pairing.pair(c.body()),{transport:'remote',anonymous:true,bodySchema:wire.PairRequestSchema.extend({code:z.string().regex(/^\d{6}$/),deviceName:z.string().min(1).max(100)}),status:201});
+  add('POST','/sync/pair',[],c=>pairing.pair(c.body(),c.source),{transport:'remote',anonymous:true,bodySchema:wire.PairRequestSchema.extend({code:z.string().regex(/^\d{6}$/),deviceName:z.string().min(1).max(100)}),status:201});
   add('GET','/sync/devices',full,c=>page(pairing.devices(),c.query));
   add('DELETE','/sync/devices/:id',full,c=>pairing.revoke(idParam(c)),{status:204});
   post('/sync/devices/delegate',c=>pairing.delegate(c.body(),c.caller),wire.DelegateDeviceRequestSchema,201);

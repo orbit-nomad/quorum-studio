@@ -135,3 +135,26 @@ test('OpenAI-compatible SSE preserves exact model and runs scoped function tools
   assert.equal(capture.windows[0]?.usedPercent,75);
   assert.equal(capture.usage.reduce((sum,item)=>sum+item.inputTokens,0),39);
 });
+
+test('all tool-enabled CLI adapters pass through the scoped MCP server and token',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'quorum-cli-mcp-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const executable=join(dir,'fixture-cli');
+  const mcpConfigPath=join(dir,'mcp.json');
+  const defaults=join(dir,'gemini-defaults.json');
+  await writeFile(executable,'#!'+process.execPath+'\n'+"\nconst fs=require('node:fs');\nconst args=process.argv.slice(2);\nconst option=key=>args[args.indexOf(key)+1];\nlet server;\nif(process.env.QUORUM_FIXTURE_KIND==='gemini_cli'){\n  const settings=JSON.parse(fs.readFileSync(process.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH,'utf8'));\n  server=settings.mcpServers[option('--allowed-mcp-server-names')];\n  if(settings.general?.fixture!==true || process.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH!=='leave-admin-settings-alone')process.exit(4);\n}else if(process.env.QUORUM_FIXTURE_KIND==='deepseek_cli'){\n  const patch=JSON.parse(fs.readFileSync(option('--patch'),'utf8'));\n  const row=patch[0].insert[0];\n  if(row.name!=='@deepseek-ai/dsh-mcp-client'||row.config.transport!=='stdio'||!row.config.failOnStartupError)process.exit(5);\n  server=row.config;\n}else{\n  const flag=process.env.QUORUM_FIXTURE_KIND==='claude_cli' ? '--mcp-config':'--settings';\n  server=JSON.parse(fs.readFileSync(option(flag),'utf8')).mcpServers.quorum;\n}\nif(server.command!=='node'||server.args.join(' ')!=='fixture-mcp.ts --stdio'||server.env.QUORUM_TOKEN!=='synthetic-token'||server.env.QUORUM_URL!=='http://127.0.0.1:1234')process.exit(6);\nprocess.stdin.resume();\nconsole.log(JSON.stringify({type:'result',result:'MCP config received'}));\n",{mode:0o755});
+  await writeFile(mcpConfigPath,JSON.stringify({mcpServers:{quorum:{command:'node',args:['fixture-mcp.ts','--stdio'],
+    env:{QUORUM_TOKEN:'synthetic-token',QUORUM_URL:'http://127.0.0.1:1234'}}}}),{mode:0o600});
+  await writeFile(defaults,JSON.stringify({general:{fixture:true}}));
+  for(const kind of ['claude_cli','agy_cli','gemini_cli','deepseek_cli'] as const){
+    const adapter=new CliAdapter(kind,executable);
+    const req={...request(dir),tools:['quorum_inspect_diff' as const],env:{
+      QUORUM_FIXTURE_KIND:kind,GEMINI_CLI_SYSTEM_SETTINGS_PATH:'leave-admin-settings-alone',GEMINI_CLI_SYSTEM_DEFAULTS_PATH:defaults,
+    }};
+    const failed=await adapter.run(req,recorder().sink,AbortSignal.timeout(5000));
+    assert.equal(failed.errorCode,'E_ADAPTER_CRASH',kind);
+    const result=await adapter.run({...req,mcpConfigPath},recorder().sink,AbortSignal.timeout(5000));
+    assert.equal(result.status,'completed',kind);
+    assert.equal(result.finalText,'MCP config received',kind);
+  }
+});

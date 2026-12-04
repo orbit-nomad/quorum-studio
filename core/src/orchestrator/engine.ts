@@ -2,7 +2,7 @@ import { execFileSync,spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { finished } from 'node:stream/promises';
 import { mkdir, realpath, rm, stat, writeFile, readFile } from 'node:fs/promises';
-import { matchesGlob, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Accounts, ResolvedAccount } from '../gateway/accounts.ts';
@@ -13,7 +13,8 @@ import type { Approvals, RunBinding, RunTokens } from '../tools/invoke.ts';
 import { decision } from '../tools/invoke.ts';
 import type { WorkspaceLocks } from '../workspace/lock.ts';
 import { checkpointFrom } from '../workspace/git.ts';
-import type { GitManager } from '../workspace/git.ts';
+import type { GitManager,ProtectedWorkspace } from '../workspace/git.ts';
+import { ProtectedPathError } from '../workspace/protection.ts';
 import { ApiError, canonical, decode, digest, emptyUsage, encode, id, requireValue } from '../store/repo.ts';
 import type { Repo,Row } from '../store/repo.ts';
 import type {
@@ -48,6 +49,7 @@ class RunError extends Error {
 }
 
 interface TaskSpec { definition: WorkflowDefinition; request: CreateTaskRequest }
+interface GlobalQuota { gateId:string; taskId:string; accountId:string; label:string; resetAt:number; autoProbe:boolean }
 interface Exhaustion { signal: ExhaustionSignal; resetAt?: number; httpStatus?: number }
 interface Execution {
   row: Row; spec: TaskSpec; controller: AbortController; lanes: Map<string,Workspace>;
@@ -100,6 +102,7 @@ export class Engine {
   #scheduling = false;
   #toolWaiting=new Map<string,number>();
   #closing = false;
+  #resuming=new Set<string>();
   #lifecycle = new AbortController();
   constructor(services: Services) { this.#s=services; }
   get repo() { return this.#s.repo; }
@@ -155,8 +158,8 @@ export class Engine {
   #task(key: string): Row { return requireValue(this.repo.get('SELECT * FROM tasks WHERE id=?',key),'Task'); }
   #spec(row: Row): TaskSpec { return decode(row.overrides_json); }
   #latest(key: string): NodeRunSummary[] {
-    return this.repo.all(`SELECT * FROM node_runs AS n WHERE task_id=? AND rowid=(SELECT MAX(r.rowid) FROM node_runs r
-      WHERE r.task_id=n.task_id AND r.node_id=n.node_id AND r.role IS n.role) ORDER BY rowid`,key).map(nodeRow);
+    return this.repo.all(`SELECT * FROM node_runs AS n WHERE task_id=? AND n.superseded_by IS NULL AND rowid=(SELECT MAX(r.rowid) FROM node_runs r
+      WHERE r.task_id=n.task_id AND r.node_id=n.node_id AND r.role IS n.role AND r.superseded_by IS NULL) ORDER BY rowid`,key).map(nodeRow);
   }
 
   task(key: string): TaskDetail {
@@ -266,6 +269,8 @@ export class Engine {
       for (const node of definition.nodes) this.#newNode(key,node);
       this.#artifact({taskId:key,nodeId:'$task',runId:'task_input',iteration:1},'task_input',{title:request.title,prompt:request.prompt,attachments:request.attachments},true);
       this.repo.appendEvent('task.state','task:'+key,{taskId:key,from:'queued',to:'queued',task:this.task(key).task});
+      const gate=this.#globalQuota();
+      if (gate && request.startImmediately!==false) this.#holdForQuota(key,gate.accountId,gate.resetAt,true);
     });
     this.schedule();
     return this.task(key);
@@ -315,7 +320,7 @@ export class Engine {
     this.#scheduling=true;
     queueMicrotask(() => {
       this.#scheduling=false;
-      if (this.#closing) return;
+      if (this.#closing || this.#globalQuota()) return;
       for (const row of this.repo.all("SELECT * FROM tasks WHERE state='queued' AND start_requested=1 ORDER BY created_at,rowid")) {
         const key=String(row.id), workspace=String(row.parent_workspace_id ?? row.workspace_id);
         if (this.#running.has(key)) continue;
@@ -453,13 +458,17 @@ export class Engine {
           artifact=this.#artifact(run,'gate_decision',{decision:decision(result.approval)},true);
         } else if (node.kind==='command') {
           const release=node.access==='write' ? await this.#s.locks.acquire(ws.id,{kind:'node_run',id:run.runId,taskId:key,nodeId:node.id},{wait:true,signal}) : undefined;
-          const snapshot=node.access==='read' ? await this.#snapshot(ws,key) : undefined;
+          let guard:ProtectedWorkspace|undefined;
+          let snapshot:Awaited<ReturnType<GitManager['readOnlySnapshot']>>|undefined;
           try {
+            if(release)guard=await this.#s.git.protect(ws);
+            else snapshot=await this.#snapshot(ws,key);
             const check=await this.#verify(ex,run,ws,snapshot?.path ?? ws.path,{name:node.id,run:node.run,required:true},signal,node.env);
+            await guard?.close();
             if (!check.passed) throw new RunError('E_COMMAND_FAILED');
             artifact=this.#artifact(run,'command_result',{command:check.command,exitCode:check.exitCode,durationMs:check.durationMs,outputTail:check.outputTail},true);
             if (release) run.checkpointId=(await this.#s.git.checkpoint(ws,'node_succeeded',node.id,{taskId:key,nodeRunId:run.runId})).id;
-          } finally { try { await snapshot?.close(); } finally { release?.(); } }
+          } finally { try { await guard?.close(); await snapshot?.close(); } finally { release?.(); } }
         } else {
           artifact=await this.#step(ex,node,run,ws,{...node,kind:node.output});
           if (artifact.kind==='review_verdict') {
@@ -481,7 +490,7 @@ export class Engine {
           this.#node(run,state==='paused' ? 'paused':'cancelled');
           return;
         }
-        const code=error instanceof RunError ? error.code : error instanceof Error && error.message==='E_READ_ONLY_VIOLATION' ? error.message : 'E_NODE_FAILED';
+        const code=error instanceof ProtectedPathError ? 'E_POLICY_DENIED' : error instanceof RunError ? error.code : error instanceof Error && error.message==='E_READ_ONLY_VIOLATION' ? error.message : 'E_NODE_FAILED';
         run.error={code,message:error instanceof Error ? error.message : code};
         this.#node(run,'failed');
         if (!canRetry.has(code) || run.attempt>(node.maxRetries ?? 1)) throw error;
@@ -544,10 +553,12 @@ export class Engine {
     const access=step.access;
     let release: (()=>void) | undefined, snapshot: Awaited<ReturnType<GitManager['readOnlySnapshot']>> | undefined;
     let before: Checkpoint|undefined, after: Checkpoint|undefined, session: SessionSummary|undefined;
+    let guard:ProtectedWorkspace|undefined;
     try {
       if (access==='write') {
         release=await this.#s.locks.acquire(ws.id,{kind:'node_run',id:run.runId,taskId:key,nodeId:node.id,agentId:profile.id},{wait:true,signal});
         before=await this.#s.git.checkpoint(ws,'lock_transfer','Before '+node.id,{taskId:key,nodeRunId:run.runId});
+        guard=await this.#s.git.protect(ws);
       } else if (access==='read') snapshot=await this.#snapshot(ws,key);
       const cwd=access==='none' ? join(this.#s.home,'scratch',run.runId) : snapshot?.path ?? ws.path;
       if (access==='none') await mkdir(cwd,{recursive:true,mode:0o700});
@@ -620,9 +631,12 @@ export class Engine {
       }
       if (!parsed?.success) throw new RunError('E_ARTIFACT_INVALID',parsed?.error.message);
       const checks: VerifyResult[]=[];
-      for (const verify of step.verify) checks.push(await this.#verify(ex,run,ws,cwd,verify,signal));
+      for (const verify of step.verify) {
+        await guard?.verify();
+        checks.push(await this.#verify(ex,run,ws,cwd,verify,signal));
+      }
+      await guard?.close();
       if (release && before) {
-        await this.#enforceProtected(ws,before);
         const reason=run.role ? 'loop_iteration':'node_succeeded';
         after=await this.#s.git.checkpoint(ws,reason,run.role==='checker' ? 'checker-edits' : node.id,{taskId:key,nodeRunId:run.runId});
         run.checkpointId=after.id;
@@ -656,28 +670,16 @@ export class Engine {
       return this.#artifact({...run,nodeId:run.role ? node.id+'.'+run.role : run.nodeId},step.kind,body,false);
     } finally {
       try {
-        if (release && before && !after) {
-          await this.#enforceProtected(ws,before).catch(error=>{
-            if(!signal.aborted)throw error;
-          });
+        try { await guard?.close(); }
+        finally {
+          if (release && signal.aborted) {
+            const reason: CheckpointReason=this.#task(key).pause_reason==='quota_exhausted' ? 'quota_pause':'manual';
+            run.checkpointId=(await this.#s.git.checkpoint(ws,reason,'Interrupted '+node.id,{taskId:key,nodeRunId:run.runId})).id;
+          }
+          await snapshot?.close();
         }
-        if (release && signal.aborted) {
-          const reason: CheckpointReason=this.#task(key).pause_reason==='quota_exhausted' ? 'quota_pause':'manual';
-          run.checkpointId=(await this.#s.git.checkpoint(ws,reason,'Interrupted '+node.id,{taskId:key,nodeRunId:run.runId})).id;
-        }
-        await snapshot?.close();
       } finally { release?.(); }
     }
-  }
-
-  async #enforceProtected(ws: Workspace,before: Checkpoint): Promise<void> {
-    const diff=await this.#s.git.diff(ws,before.id);
-    const matches=(path:string)=>ws.policy.protectedPaths.some(pattern=>matchesGlob(path,pattern));
-    const protectedFiles=diff.files.filter(file=>matches(file.path)||file.oldPath&&matches(file.oldPath));
-    if (!protectedFiles.length) return;
-    const affected=[...new Set(protectedFiles.flatMap(file=>file.oldPath ? [file.oldPath,file.path]:[file.path]))];
-    await this.#s.git.restorePaths(ws,before,affected);
-    throw new RunError('E_POLICY_DENIED','Agent changed a protected path');
   }
 
   #preempt(account: Account,threshold: number): boolean {
@@ -700,48 +702,88 @@ export class Engine {
     });
   }
 
-  async #quotaPause(ex: Execution,run: NodeRunSummary,account: Account,exhaustion: Exhaustion,model: string) {
-    const ids=ex.spec.definition.policy.pauseOnQuotaExhausted && ex.spec.definition.policy.pauseScope==='global' ? [...this.#running.keys()] : [run.taskId];
-    const resetAt=exhaustion.resetAt ?? Date.now()+3600000;
-    this.#s.accounts.setHealth(account.id,'exhausted',resetAt);
-    for (const key of ids) {
-      const current=this.#running.get(key);
-      this.#transition(key,'paused','quota_exhausted');
-      this.repo.run('UPDATE tasks SET quota_resume_at=?,quota_account_id=? WHERE id=?',resetAt,account.id,key);
-      current?.controller.abort('quota_exhausted');
-    }
-    const collect=()=>{
-      const checkpoints=ids.flatMap(key=>this.checkpoints(key).filter(item=>item.reason==='quota_pause').slice(-1).map(item=>item.id));
-      this.#quotaEvent(account,model,{...exhaustion,resetAt},'paused',ids,checkpoints);
-    };
-    const pending=ids.flatMap(key=>this.#running.get(key)?.done ?? []);
-    void Promise.allSettled(pending).then(collect);
+  #globalQuota(): GlobalQuota|undefined {
+    const row=this.repo.get('SELECT body_json FROM global_quota_gate WHERE id=1');
+    return row ? decode(row.body_json) : undefined;
+  }
+
+  #holdForQuota(key:string,accountId:string,resetAt:number,global:boolean):void {
+    this.repo.run('UPDATE tasks SET quota_resume_at=?,quota_account_id=?,quota_global=? WHERE id=?',resetAt,accountId,Number(global),key);
+    this.#transition(key,'paused','quota_exhausted');
+  }
+
+  #assertQuotaReady(row:Row,accountId:string,resetAt:number):void {
+    const account=this.#s.accounts.all().find(item=>item.id===accountId);
+    if (resetAt>Date.now() || account && this.#preempt(account,this.#spec(row).definition.policy.quotaPreemptPercent)) throw new ApiError(429,
+      'quota_exhausted','Account quota remains exhausted',{accountId,...(resetAt ? {resetAt} : {})});
+  }
+
+  async #releaseGlobalQuota(gate:GlobalQuota):Promise<void> {
+    if (this.#globalQuota()?.gateId!==gate.gateId) return;
+    this.#assertQuotaReady(this.#task(gate.taskId),gate.accountId,gate.resetAt);
+    await Promise.allSettled(this.#globalQuotaTasks().flatMap(key=>this.#running.get(key)?.done ?? []));
+    if (this.#closing || this.#globalQuota()?.gateId!==gate.gateId) return;
+    this.repo.transaction(()=>{
+      this.repo.run('DELETE FROM global_quota_gate WHERE id=1');
+      for (const key of this.#globalQuotaTasks()) {
+        this.repo.run('UPDATE tasks SET quota_global=0,quota_account_id=NULL,quota_resume_at=NULL WHERE id=?',key);
+        this.#transition(key,'queued');
+      }
+    });
+    this.schedule();
+  }
+
+  #globalQuotaTasks():string[] {
+    return this.repo.all("SELECT id FROM tasks WHERE quota_global=1 AND state='paused' AND pause_reason='quota_exhausted' AND start_requested=1 ORDER BY rowid").map(row=>String(row.id));
+  }
+
+  #watchQuota(gate:GlobalQuota,global:boolean):void {
     const approvalController=new AbortController();
     const signal=AbortSignal.any([this.#lifecycle.signal,approvalController.signal]);
+    const pending=()=>global ? this.#globalQuotaTasks():this.#task(gate.taskId).pause_reason==='quota_exhausted' ? [gate.taskId]:[];
+    const release=()=>global ? this.#releaseGlobalQuota(gate):this.resume(gate.taskId,{}).then(()=>{});
     const requestDecision=async()=>{
-      while (!signal.aborted) {
-        const pending=ids.filter(key=>this.#task(key).pause_reason==='quota_exhausted');
-        if (!pending.length) return;
+      while (!signal.aborted && (global ? this.#globalQuota()?.gateId===gate.gateId : pending().length)) {
         const {approval}=await this.#s.approvals.ask({kind:'quota_resume',risk:'medium',
-          title:('Quota exhausted: '+account.label).slice(0,60),summary:'Paused '+pending.length+' task(s).',files:[],provenance:'quorum',
-          allowAlways:false,allowGrantIterations:false,taskId:run.taskId},signal,86400);
+          title:('Quota exhausted: '+gate.label).slice(0,60),
+          summary:global ? 'Project work is paused, including queued tasks.':'One task is paused.',
+          files:[],provenance:'quorum',allowAlways:false,allowGrantIterations:false,taskId:gate.taskId},signal,86400);
         if (approval.state!=='allowed') return;
-        const resuming=await Promise.allSettled(pending.map(key=>this.resume(key,{})));
-        if (!resuming.some(item=>item.status==='rejected' && item.reason instanceof ApiError && item.reason.code==='quota_exhausted')) return;
+        try { await release(); return; }
+        catch(error) { if (!(error instanceof ApiError) || error.code!=='quota_exhausted') throw error; }
       }
     };
     void requestDecision().catch(()=>{});
-    if(exhaustion.resetAt!==undefined && this.#s.probeQuota) {
-      const automatic=ids.filter(key=>this.#spec(this.#task(key)).definition.policy.autoResumeOnReset);
-      if (automatic.length) {
-        const delay=Math.max(0,Math.min(2147483647,exhaustion.resetAt+60000-Date.now()));
-        void sleep(delay,undefined,{signal,ref:false}).then(async()=>{
-          if (!await this.#s.probeQuota?.(account.id) || signal.aborted) return;
-          const results=await Promise.allSettled(automatic.map(key=>this.resume(key,{})));
-          if (results.every(item=>item.status==='fulfilled') && automatic.length===ids.length) approvalController.abort();
-        }).catch(()=>{});
-      }
+    if(gate.autoProbe && this.#s.probeQuota) {
+      const delay=Math.max(0,Math.min(2147483647,gate.resetAt+60000-Date.now()));
+      void sleep(delay,undefined,{signal,ref:false}).then(async()=>{
+        if (!await this.#s.probeQuota?.(gate.accountId) || signal.aborted) return;
+        await release();
+        approvalController.abort();
+      }).catch(()=>{});
     }
+  }
+
+  async #quotaPause(ex: Execution,run: NodeRunSummary,account: Account,exhaustion: Exhaustion,model: string) {
+    if (this.#globalQuota()) return;
+    const policy=ex.spec.definition.policy;
+    const global=policy.pauseOnQuotaExhausted && policy.pauseScope==='global';
+    const ids=global ? this.repo.all("SELECT id FROM tasks WHERE state IN ('running','waiting_approval') OR (state='queued' AND start_requested=1) ORDER BY rowid").map(row=>String(row.id)) : [run.taskId];
+    const resetAt=exhaustion.resetAt ?? Date.now()+3600000;
+    const gate={gateId:id('qgate'),taskId:run.taskId,accountId:account.id,label:account.label,resetAt,autoProbe:exhaustion.resetAt!==undefined && policy.autoResumeOnReset};
+    this.repo.transaction(()=>{
+      this.#s.accounts.setHealth(account.id,'exhausted',resetAt);
+      if (global) this.repo.run('INSERT INTO global_quota_gate VALUES(1,?)',encode(gate));
+      for (const key of ids) this.#holdForQuota(key,account.id,resetAt,global);
+    });
+    for (const key of ids) this.#running.get(key)?.controller.abort('quota_exhausted');
+    const pending=ids.flatMap(key=>this.#running.get(key)?.done ?? []);
+    void Promise.allSettled(pending).then(()=>{
+      const affected=global ? [...new Set([...ids,...this.#globalQuotaTasks()])]:ids;
+      const checkpoints=ids.flatMap(key=>this.checkpoints(key).filter(item=>item.reason==='quota_pause').slice(-1).map(item=>item.id));
+      this.#quotaEvent(account,model,{...exhaustion,resetAt},'paused',affected,checkpoints);
+    });
+    this.#watchQuota(gate,global);
   }
 
   async #loop(ex: Execution,node: Extract<WorkflowNode,{kind:'loop'}>,run: NodeRunSummary,ws: Workspace): Promise<Artifact> {
@@ -758,7 +800,7 @@ export class Engine {
           sub.outputArtifactId=artifact.id; this.#node(sub,'succeeded');
           return artifact;
         } catch (error) {
-          sub.error={code:error instanceof RunError ? error.code : 'E_LOOP_STEP',message:error instanceof Error ? error.message : 'Loop step failed'};
+          sub.error={code:error instanceof ProtectedPathError ? 'E_POLICY_DENIED' : error instanceof RunError ? error.code : 'E_LOOP_STEP',message:error instanceof Error ? error.message : 'Loop step failed'};
           this.#node(sub,signal.aborted ? this.#task(run.taskId).state==='paused' ? 'paused':'cancelled':'failed');
           throw error;
         }
@@ -901,15 +943,17 @@ export class Engine {
     const stored=this.#user(key,request.text);
     const done=(async () => {
       let snapshot: Awaited<ReturnType<GitManager['readOnlySnapshot']>>|undefined;
+      let guard:ProtectedWorkspace|undefined;
       try {
         const before=ws && session.mount!=='none' ? await this.#s.git.checkpoint(ws,'manual','Session baseline') : undefined;
+        if (ws && release) guard=await this.#s.git.protect(ws);
         if (ws && before && session.mount==='read') snapshot=await this.#s.git.readOnlySnapshot(ws,before);
         const cwd=session.mount==='none' ? join(this.#s.home,'scratch',key) : snapshot?.path ?? ws!.path;
         if (session.mount==='none') await mkdir(cwd,{recursive:true,mode:0o700});
         const content=request.attachments.length ? request.text+'\n\nAttachments:\n'+canonical(request.attachments) : request.text;
         const turn=await this.#turn(session,profile,cwd,content,'You are a Quorum session agent.',3600000,signal,{runId:id('nrun'),tools:[],resume:true,stored:true,...(account ? {account} : {})});
         if (ws && release && before) {
-          await this.#enforceProtected(ws,before);
+          await guard?.close();
           await this.#s.git.checkpoint(ws,turn.exhaustion ? 'quota_pause':'node_succeeded','Session checkpoint');
         }
         if (turn.exhaustion) {
@@ -918,10 +962,14 @@ export class Engine {
           this.#quotaEvent(current,profile.model,turn.exhaustion,'paused',[],[]);
         }
         return turn;
-      } catch {
+      } catch(error) {
         this.repo.run("UPDATE sessions SET state='failed' WHERE id=? AND state<>'closed'",key);
-        return {result:{status:'failed',finalText:'',errorCode:'E_ADAPTER_CRASH'},usage:emptyUsage()} satisfies AgentTurn;
-      } finally { try { await snapshot?.close(); } finally { release?.(); } }
+        return {result:{status:'failed',finalText:'',errorCode:error instanceof ProtectedPathError ? 'E_POLICY_DENIED':'E_ADAPTER_CRASH'},usage:emptyUsage()} satisfies AgentTurn;
+      } finally {
+        try { await guard?.close(); await snapshot?.close(); }
+        catch { this.repo.run("UPDATE sessions SET state='failed' WHERE id=? AND state<>'closed'",key); }
+        finally { release?.(); }
+      }
     })().finally(()=>{this.#turns.delete(key); this.schedule();});
     this.#turns.set(key,{controller,done});
     if (holderId && wait) await done;
@@ -1007,7 +1055,13 @@ export class Engine {
         log:text=>{if(log?.writable&&!log.writableNeedDrain)log.write(redact(text,[token,options.account?.secret ?? ''])+'\n');},
         nativeRef:ref=>{this.repo.run('UPDATE sessions SET native_ref=? WHERE id=?',ref,session.id);},
       };
-      let result=await adapter.run(req,sink,signal);
+      let result:AgentRunResult;
+      try { result=await adapter.run(req,sink,signal); }
+      catch {
+        result=signal.aborted ? {status:'interrupted',finalText:''} :
+          {status:'failed',finalText:'',errorCode:'E_ADAPTER_CRASH',errorMessage:'Agent adapter failed unexpectedly'};
+        if (result.errorMessage) parts.push({type:'text',text:result.errorMessage});
+      }
       const prices=this.#s.pricing?.[profile.model];
       if(hasUsage&&prices&&usage.costUsd===undefined) {
         const cached=Math.min(usage.cachedInputTokens,usage.inputTokens),reasoning=Math.min(usage.reasoningTokens,usage.outputTokens);
@@ -1025,6 +1079,9 @@ export class Engine {
       this.repo.emitVolatile('session.delta','session:'+session.id,done);
       if (session.taskId) this.repo.emitVolatile('session.delta','task:'+session.taskId,done);
       return {result,usage,...(exhaustion ? {exhaustion} : {})};
+    } catch {
+      this.repo.run("UPDATE sessions SET state='failed' WHERE id=? AND state<>'closed'",session.id);
+      throw new RunError('E_ADAPTER_CRASH','Could not complete the agent turn');
     } finally {
       this.repo.run('UPDATE sessions SET pid=NULL,process_started_at=NULL WHERE id=?',session.id);
       this.repo.run('UPDATE node_runs SET pid=NULL,process_started_at=NULL WHERE id=?',options.runId);
@@ -1063,26 +1120,86 @@ export class Engine {
     return this.task(key).task;
   }
 
-  async resume(key: string,request: ResumeTaskRequest): Promise<TaskSummary> {
-    const row=this.#task(key);
-    if (row.state!=='paused' && row.state!=='queued') throw new ApiError(409,'conflict','Task is not paused or queued');
-    if (row.pause_reason==='quota_exhausted') {
-      const accountId=String(row.quota_account_id), resetAt=Number(row.quota_resume_at ?? 0);
-      const account=this.#s.accounts.all().find(item=>item.id===accountId);
-      if (resetAt>Date.now() || account && this.#preempt(account,this.#spec(row).definition.policy.quotaPreemptPercent)) throw new ApiError(429,
-        'quota_exhausted','Account quota remains exhausted',{accountId,...(resetAt ? {resetAt} : {})});
+  async #rewind(key:string,checkpointId:string):Promise<void> {
+    const target=this.checkpoint(checkpointId);
+    if (target.taskId!==key) throw new ApiError(422,'validation_failed','Checkpoint belongs to another task');
+    const definition=this.#spec(this.#task(key)).definition;
+    const boundary=Number(this.repo.get('SELECT rowid AS position FROM checkpoints WHERE id=?',checkpointId)?.position);
+    const points=[target];
+    for (const workspace of this.#taskWorkspaces(key).values()) if (workspace.id!==target.workspaceId) {
+      const match=this.repo.get(`SELECT * FROM checkpoints WHERE task_id=? AND workspace_id=? AND
+        (rowid<=? OR reason='task_start') ORDER BY CASE WHEN rowid<=? THEN 0 ELSE 1 END,rowid DESC LIMIT 1`,key,workspace.id,boundary,boundary);
+      points.push(checkpointFrom(requireValue(match,'Lane checkpoint')));
     }
-    if (row.pause_reason==='loop_exhausted' || row.pause_reason==='loop_stagnation' || request.grantIterations) throw new ApiError(409,'conflict','Resolve the loop approval to resume');
-    await this.#running.get(key)?.done;
-    if (request.fromCheckpointId) await this.rollback(key,request.fromCheckpointId);
-    for (const run of this.#latest(key).filter(item=>!item.role && request.skipNodeIds?.includes(item.nodeId))) this.#node(run,'skipped');
-    this.repo.run('UPDATE tasks SET start_requested=1 WHERE id=?',key);
-    const result=this.#transition(key,'queued');
-    this.schedule();
-    return result;
+    const held:(()=>void)[]=[];
+    try {
+      for (const point of points) held.push(await this.#s.locks.acquire(point.workspaceId,{kind:'system',id:id('rewind'),taskId:key}));
+      for (const point of points) await this.#s.git.rollback(this.workspace(point.workspaceId),point);
+      this.repo.transaction(()=>{
+        const latest=this.#latest(key).filter(run=>!run.role && definition.nodes.some(node=>node.id===run.nodeId));
+        const invalid=new Set(latest.filter(run=>{
+          if (run.state==='pending') return false;
+          if (target.reason==='task_start') return true;
+          if (run.runId===target.nodeRunId && target.reason==='node_succeeded' && run.state==='succeeded') return false;
+          return run.endedAt===undefined || run.endedAt>=target.createdAt;
+        }).map(run=>run.nodeId));
+        const changed=this.#descendants(definition,invalid);
+        for (const node of definition.nodes) if (changed.has(node.id)) {
+          const prior=latest.find(run=>run.nodeId===node.id);
+          this.#resetNode(key,node,(prior?.attempt ?? 0)+1);
+        }
+      });
+    } finally { for (const release of held.reverse()) release(); }
+  }
+
+  #descendants(definition:WorkflowDefinition,roots:Set<string>):Set<string> {
+    const changed=new Set(roots);
+    for (const key of validate(definition).topoOrder) if (definition.nodes.find(node=>node.id===key)?.needs.some(dep=>changed.has(dep))) changed.add(key);
+    return changed;
+  }
+
+  #resetNode(key:string,node:WorkflowNode,attempt:number):NodeRunSummary {
+    const reset=this.#newNode(key,node,{attempt});
+    this.repo.run("UPDATE node_runs SET superseded_by=? WHERE task_id=? AND id<>? AND superseded_by IS NULL AND (node_id=? OR loop_id=? OR substr(node_id,1,length(?)+1)=?||'.')",
+      reset.runId,key,reset.runId,node.id,node.id,node.id,node.id);
+    this.repo.run("UPDATE artifacts SET superseded_by=? WHERE task_id=? AND (node_id=? OR substr(node_id,1,length(?)+1)=?||'.') AND superseded_by IS NULL",
+      reset.runId,key,node.id,node.id,node.id);
+    return reset;
+  }
+
+  async resume(key: string,request: ResumeTaskRequest): Promise<TaskSummary> {
+    if (this.#resuming.has(key)) throw new ApiError(409,'conflict','Task resume is in progress');
+    this.#resuming.add(key);
+    try {
+      const row=this.#task(key);
+      if (row.state!=='paused' && row.state!=='queued') throw new ApiError(409,'conflict','Task is not paused or queued');
+      const global=this.#globalQuota();
+      if (global) {
+        this.#assertQuotaReady(this.#task(global.taskId),global.accountId,global.resetAt);
+        if (!this.#s.approvals.list().some(item=>item.kind==='quota_resume' && item.taskId===global.taskId && item.state==='pending')) this.#watchQuota(global,true);
+        throw new ApiError(409,'conflict','Resolve the project quota approval before resuming tasks');
+      }
+      if (row.pause_reason==='quota_exhausted') this.#assertQuotaReady(row,String(row.quota_account_id),Number(row.quota_resume_at ?? 0));
+      if (row.pause_reason==='loop_exhausted' || row.pause_reason==='loop_stagnation' || request.grantIterations) throw new ApiError(409,'conflict','Resolve the loop approval to resume');
+      await this.#running.get(key)?.done;
+      if (request.fromCheckpointId) await this.#rewind(key,request.fromCheckpointId);
+      const result=this.repo.transaction(()=>{
+        for (const run of this.#latest(key).filter(item=>!item.role && request.skipNodeIds?.includes(item.nodeId))) this.#node(run,'skipped');
+        this.repo.run('UPDATE tasks SET start_requested=1 WHERE id=?',key);
+        const gate=this.#globalQuota();
+        if (gate) {
+          this.#holdForQuota(key,gate.accountId,gate.resetAt,true);
+          return this.task(key).task;
+        }
+        return this.#transition(key,'queued');
+      });
+      this.schedule();
+      return result;
+    } finally { this.#resuming.delete(key); }
   }
 
   async cancel(key: string): Promise<TaskSummary> {
+    if (this.#resuming.has(key)) throw new ApiError(409,'conflict','Task resume is in progress');
     const state=this.task(key).task.state;
     if (terminal.has(state)) return this.task(key).task;
     this.#transition(key,'cancelled');
@@ -1094,18 +1211,17 @@ export class Engine {
   }
 
   retry(key: string,nodeId: string): NodeRunSummary {
-    if (this.#running.has(key)) throw new ApiError(409,'conflict','Task is active');
+    if (this.#running.has(key) || this.#resuming.has(key)) throw new ApiError(409,'conflict','Task is active');
+    if (this.#globalQuota()) throw new ApiError(409,'conflict','Resolve the project quota approval before retrying tasks');
     const current=requireValue(this.#latest(key).find(run=>run.nodeId===nodeId && !run.role),'Node run');
     if (current.state!=='failed' && current.state!=='succeeded') throw new ApiError(409,'conflict','Node is not retryable');
     const definition=this.#spec(this.#task(key)).definition;
-    const changed=new Set([nodeId]);
-    for (const candidate of validate(definition).topoOrder) if (definition.nodes.find(node=>node.id===candidate)?.needs.some(dep=>changed.has(dep))) changed.add(candidate);
+    const changed=this.#descendants(definition,new Set([nodeId]));
     const run=this.repo.transaction(()=>{
       let first: NodeRunSummary|undefined;
       for (const node of definition.nodes.filter(item=>changed.has(item.id))) {
-        const reset=this.#newNode(key,node,{attempt:node.id===nodeId ? current.attempt+1 : 1});
+        const reset=this.#resetNode(key,node,node.id===nodeId ? current.attempt+1:1);
         if (node.id===nodeId) {this.#node(reset,'ready','manual_retry'); first=reset;}
-        this.repo.run("UPDATE artifacts SET superseded_by=? WHERE task_id=? AND (node_id=? OR substr(node_id,1,length(?)+1)=?||'.') AND superseded_by IS NULL",reset.runId,key,node.id,node.id,node.id);
       }
       this.repo.run('UPDATE tasks SET start_requested=1 WHERE id=?',key);
       this.#transition(key,'queued');
@@ -1163,6 +1279,16 @@ export class Engine {
       }
       for (const approval of this.#s.approvals.list()) if (approval.state==='pending'&&!['gate','loop_exhausted','quota_resume'].includes(approval.kind)) this.repo.writeApproval({...approval,state:'cancelled',resolvedAt:Date.now()});
     });
+    const gate=this.#globalQuota();
+    if(gate) {
+      this.repo.transaction(()=>{
+        for(const approval of this.#s.approvals.list()) if(approval.kind==='quota_resume' && approval.taskId===gate.taskId && approval.state==='pending') {
+          this.repo.writeApproval({...approval,state:'cancelled',resolvedAt:Date.now()});
+        }
+        for(const row of this.repo.all("SELECT id FROM tasks WHERE state='queued' AND start_requested=1")) this.#holdForQuota(String(row.id),gate.accountId,gate.resetAt,true);
+      });
+      this.#watchQuota(gate,true);
+    }
     this.schedule();
   }
 

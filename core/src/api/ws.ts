@@ -7,7 +7,7 @@ import type { Repo } from '../store/repo.ts';
 import type { Router,Transport } from './http.ts';
 
 interface Link {
-  send(frame:ServerFrame):void;
+  send(frame:ServerFrame):boolean;
   close(code:number,reason:string):void;
   bufferedAmount():number;
   ping?():void;
@@ -57,7 +57,7 @@ export class EventHub {
         ws.on('error',()=>{});
         if(ws.protocol!=='quorum.v1'){ws.close(4009,'Protocol mismatch');return;}
         const client=this.open(caller,{
-          send:frame=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(frame));},close:(code,reason)=>ws.close(code,reason),
+          send:frame=>{if(ws.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(frame));return true;},close:(code,reason)=>ws.close(code,reason),
           bufferedAmount:()=>ws.bufferedAmount,ping:()=>{if(ws.readyState===WebSocket.OPEN)ws.ping();},
         },transport);
         ws.on('pong',client.alive);
@@ -78,7 +78,7 @@ export class EventHub {
       defaultTimer:setTimeout(()=>{if(!client.subscribed)this.#subscribe(client,defaultTopics);},2000)};
     client.defaultTimer.unref();
     this.#clients.add(client);
-    link.send({op:'hello',protocolVersion:1,daemonId:this.#daemonId,serverTime:Date.now(),scope:caller.scope,...bounds});
+    this.#send(client,{op:'hello',protocolVersion:1,daemonId:this.#daemonId,serverTime:Date.now(),scope:caller.scope,...bounds});
     return {
       receive:frame=>this.#receive(client,frame),alive:()=>{client.lastSeen=Date.now();},
       disconnect:()=>{clearTimeout(client.defaultTimer);this.#clients.delete(client);},
@@ -86,11 +86,12 @@ export class EventHub {
   }
 
   #receive(client:Client,value:unknown):void {
+    if(!this.#clients.has(client))return;
     client.lastSeen=Date.now();
     const frame=ClientFrameSchema.safeParse(value);
-    if(!frame.success){client.link.send({op:'error',code:'validation_failed',message:'Invalid client frame'});return;}
+    if(!frame.success){this.#send(client,{op:'error',code:'validation_failed',message:'Invalid client frame'});return;}
     const message=frame.data;
-    if(message.op==='ping')client.link.send({op:'pong',nonce:message.nonce,serverTime:Date.now()});
+    if(message.op==='ping')this.#send(client,{op:'pong',nonce:message.nonce,serverTime:Date.now()});
     else if(message.op==='unsubscribe')for(const topic of message.topics)client.topics.delete(topic);
     else this.#subscribe(client,message.topics,message.sinceSeq);
   }
@@ -100,33 +101,39 @@ export class EventHub {
     client.topics=new Set(topics.filter(topic=>allowedPattern.test(topic) &&
       (client.caller.scope!=='approve'||topic.startsWith('task:')||topic==='quota'||topic==='approvals') &&
       (client.caller.scope==='full'||!topic.startsWith('terminal:'))));
-    if(topics.some(topic=>!client.topics.has(topic)))client.link.send({op:'error',code:'forbidden',message:'Some topics are unavailable'});
+    if(topics.some(topic=>!client.topics.has(topic)) && !this.#send(client,{op:'error',code:'forbidden',message:'Some topics are unavailable'}))return;
     const {lastSeq,oldestSeq}=this.#repo.eventBounds();
     if(sinceSeq!==undefined && (sinceSeq<oldestSeq-1||sinceSeq>lastSeq)){
       client.topics.clear();
       client.cursor=lastSeq;
-      client.link.send({op:'resync_required',reason:'since_too_old',lastSeq});
+      this.#send(client,{op:'resync_required',reason:'since_too_old',lastSeq});
       return;
     }
     client.cursor=sinceSeq ?? lastSeq;
     this.#deliver(client,lastSeq);
-    if(this.#clients.has(client))client.link.send({op:'replay_done',lastSeq});
+    if(this.#clients.has(client))this.#send(client,{op:'replay_done',lastSeq});
   }
 
-  #event(client:Client,event:EventFrame):void {
+  #overflow(client:Client):false {
+    client.link.send({op:'resync_required',reason:'buffer_overflow',lastSeq:this.#repo.eventBounds().lastSeq});
+    this.#close(client,4008,'Backpressure limit');
+    return false;
+  }
+
+  #send(client:Client,frame:ServerFrame):boolean {
+    return client.link.send(frame) || this.#overflow(client);
+  }
+
+  #event(client:Client,event:EventFrame):boolean {
     const buffered=client.link.bufferedAmount();
-    if(buffered>16*1048576){
-      client.link.send({op:'resync_required',reason:'buffer_overflow',lastSeq:this.#repo.eventBounds().lastSeq});
-      this.#close(client,4008,'Backpressure limit');
-      return;
+    if(buffered>16*1048576)return this.#overflow(client);
+    if(event.volatile){
+      const frame=event.type==='terminal.output'&&client.gap ? {...event,payload:{...event.payload,gap:true}}:event;
+      const sent=buffered<=4*1048576 && client.link.send(frame);
+      if(event.type==='terminal.output')client.gap=!sent;
+      return true;
     }
-    if(event.volatile&&buffered>4*1048576){
-      if(event.type==='terminal.output')client.gap=true;
-      return;
-    }
-    if(event.type==='terminal.output'&&client.gap){
-      client.gap=false;client.link.send({...event,payload:{...event.payload,gap:true}});
-    }else client.link.send(event);
+    return this.#send(client,event);
   }
 
   #deliver(client:Client,mark:number):void {
@@ -134,7 +141,7 @@ export class EventHub {
       const batch=this.#repo.events(client.cursor,mark);
       for(const event of batch){
         if(!this.#clients.has(client))return;
-        if(matches(client.topics,event.topic))this.#event(client,event);
+        if(matches(client.topics,event.topic) && !this.#event(client,event))return;
         client.cursor=event.seq!;
       }
       if(batch.length<500)break;
@@ -148,7 +155,7 @@ export class EventHub {
     for(const client of this.#clients)if(client.subscribed){
       if(client.cursor<oldestSeq-1){
         client.topics.clear();client.cursor=lastSeq;
-        client.link.send({op:'resync_required',reason:'since_too_old',lastSeq});
+        this.#send(client,{op:'resync_required',reason:'since_too_old',lastSeq});
       }else this.#deliver(client,lastSeq);
     }
   }

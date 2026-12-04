@@ -30,6 +30,9 @@ export function pairingProof(key: string | Buffer,daemonId:string,fp:string,sign
   return createHmac('sha256',key).update(['quorum-pair-v1',daemonId,fp,signing,agreement].join('|')).digest('base64url');
 }
 interface PendingOffer { expiresAt:number; scope:DeviceScope; secret:Buffer; attempts:number }
+const attemptWindowMs=60000;
+const globalFailureLimit=10;
+const sourceFailureLimit=5;
 interface PairingState {daemonName:string;certFingerprint:string;endpoints:Endpoint[];relayRoomId?:string}
 
 export class Pairing {
@@ -38,6 +41,8 @@ export class Pairing {
   #state: ()=>PairingState;
   #offers=new Map<string,PendingOffer>();
   #manualFull: boolean;
+  #failures:{source:string;at:number}[]=[];
+  #blockedUntil=0;
   #onChange: (revoked: string[])=>void;
   constructor(repo:Repo,identity:Identity,state:()=>PairingState,manualFull=false,onChange:(revoked:string[])=>void=()=>{}) {
     this.#repo=repo; this.identity=identity; this.#state=state; this.#manualFull=manualFull; this.#onChange=onChange;
@@ -57,10 +62,28 @@ export class Pairing {
     return {code,scope,expiresAt,qrPayload:'quorum://pair?'+query.toString()};
   }
 
-  pair(request: PairRequest): PairResponse {
+  pair(request: PairRequest,source='unknown'): PairResponse {
+    const now=Date.now();
+    if (this.#blockedUntil>now) throw new ApiError(429,'rate_limited','Pairing temporarily blocked');
+    this.#failures=this.#failures.filter(item=>item.at>now-attemptWindowMs);
+    if (this.#failures.filter(item=>item.source===source).length>=sourceFailureLimit) throw new ApiError(429,'rate_limited','Too many pairing attempts from this address');
+    const reject=() => {
+      this.#failures.push({source,at:now});
+      if (this.#failures.length>=globalFailureLimit) {
+        this.#offers.clear();
+        this.#blockedUntil=now+attemptWindowMs;
+        throw new ApiError(429,'rate_limited','Pairing temporarily blocked');
+      }
+    };
     const offer=this.#offers.get(request.code);
-    if (!offer || offer.expiresAt<=Date.now()) throw new ApiError(401,'unauthorized','Pairing offer is invalid or expired');
-    if (offer.attempts>=5) throw new ApiError(429,'rate_limited','Pairing offer is exhausted');
+    if (!offer || offer.expiresAt<=now) {
+      reject();
+      throw new ApiError(401,'unauthorized','Pairing offer is invalid or expired');
+    }
+    if (offer.attempts>=5) {
+      reject();
+      throw new ApiError(429,'rate_limited','Pairing offer is exhausted');
+    }
     const state=this.#state();
     const key=request.method==='qr' ? offer.secret:request.code;
     let valid=equalSecret(request.proof,pairingProof(key,this.identity.daemonId,state.certFingerprint,request.devicePublicKey,request.deviceAgreementKey));
@@ -68,6 +91,7 @@ export class Pairing {
     try { this.#validate(request.devicePublicKey,request.deviceAgreementKey); } catch { valid=false; }
     if (!valid) {
       offer.attempts++;
+      reject();
       throw new ApiError(offer.attempts>=5 ? 429:401,offer.attempts>=5 ? 'rate_limited':'unauthorized','Invalid pairing proof');
     }
     const response=this.#register(request.deviceName,request.platform,offer.scope,request.devicePublicKey,request.deviceAgreementKey);

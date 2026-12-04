@@ -79,6 +79,12 @@ CREATE TABLE verification_trust (id TEXT PRIMARY KEY);`,
   `ALTER TABLE node_runs ADD COLUMN max_iterations INTEGER;
 ALTER TABLE sessions ADD COLUMN pid INTEGER;
 ALTER TABLE sessions ADD COLUMN process_started_at INTEGER;`,
+  `ALTER TABLE tasks ADD COLUMN quota_global INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE node_runs ADD COLUMN superseded_by TEXT;
+CREATE TABLE global_quota_gate (id INTEGER PRIMARY KEY CHECK(id=1),body_json TEXT NOT NULL);
+DELETE FROM policy_rules AS old WHERE id<>(SELECT MAX(id) FROM policy_rules AS newest
+  WHERE newest.tool=old.tool AND newest.workspace_id IS old.workspace_id AND newest.agent_id IS old.agent_id AND newest.provenance=old.provenance);
+CREATE UNIQUE INDEX policy_rules_scope ON policy_rules(tool,COALESCE(workspace_id,''),COALESCE(agent_id,''),provenance);`,
 ];
 
 export function openDatabase(path: string): DatabaseSync {

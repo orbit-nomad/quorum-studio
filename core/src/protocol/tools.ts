@@ -13,8 +13,8 @@ export const toolInputs = {
   quorum_create_checkpoint: z.strictObject({ workspaceId, label: text }),
   quorum_request_approval: z.strictObject({ title: text.max(60), summary: text.max(140), detail: text.optional(), risk: RiskSchema, timeoutSec }),
   quorum_search_papers: z.strictObject({ query: text, sources: z.array(z.enum(['arxiv','semantic_scholar'])).optional(), limit: z.int().min(1).max(50).optional(), yearFrom: z.int().optional(), yearTo: z.int().optional() }),
-  quorum_run_experiment: z.strictObject({ workspaceId, command: text, configPath: text.optional(), envLockPath: text, seed: z.int(), runtime: RuntimeSpecSchema, env: z.record(z.string(),z.string()).optional(), metricsFile: text.optional(), timeoutSec, wait: z.boolean().optional() }),
-  quorum_experiment_status: z.strictObject({ runId: text, tailBytes: z.int().nonnegative().max(65536).optional() }),
+  quorum_run_experiment: z.strictObject({ workspaceId, taskId: text.optional(), command: text, configPath: text.optional(), envLockPath: text, seed: z.int(), runtime: RuntimeSpecSchema, env: z.record(z.string(),z.string()).optional(), metricsFile: text.optional(), timeoutSec, wait: z.boolean().optional() }),
+  quorum_experiment_status: z.strictObject({ workspaceId, runId: text, tailBytes: z.int().nonnegative().max(65536).optional() }),
   quorum_bridge_inbox: z.strictObject({ afterSeq: z.int().nonnegative().optional() }),
   quorum_bridge_reply: z.strictObject({ correlationId: text, content: text }),
 } satisfies Record<ToolName, z.ZodType>;

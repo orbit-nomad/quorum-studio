@@ -57,7 +57,7 @@ export class RelayCipher {
 }
 
 interface LinkHandler {
-  onMessage(deviceId:string,data:TunnelMsg,respond:(message:TunnelMsg)=>void,signal:AbortSignal):void;
+  onMessage(deviceId:string,data:TunnelMsg,respond:(message:TunnelMsg)=>boolean,signal:AbortSignal,bufferedAmount:()=>number,disconnect:()=>void):void;
   onClose(deviceId:string):void;
 }
 interface Device {deviceId:string;pub:string;agreement:string}
@@ -139,10 +139,10 @@ export class RelayClient {
     });
   }
 
-  #send(frame:RelayFrame): boolean {
+  #send(frame:RelayFrame,bufferLimit=4*1048576): boolean {
     if(this.#socket?.readyState!==WebSocket.OPEN)return false;
     const message=JSON.stringify(frame);
-    if(Buffer.byteLength(message)>1048576 || this.#socket.bufferedAmount>4*1048576)return false;
+    if(Buffer.byteLength(message)>1048576 || this.#socket.bufferedAmount>bufferLimit)return false;
     this.#socket.send(message);return true;
   }
 
@@ -168,11 +168,14 @@ export class RelayClient {
       const peer=this.#peers.get(key);
       if(!peer)return;
       const data=peer.cipher.open(frame);
-      const respond=(message:TunnelMsg)=>{
-        if(this.#peers.get(key)!==peer)return;
-        if(!this.#send(peer.cipher.seal(message)) && message.t==='res') this.#send(peer.cipher.seal({t:'res',id:message.id,status:413,body:{error:{code:'payload_too_large',message:'Response exceeds relay frame limit'}}}));
+      const socket=this.#socket;
+      const respond=(message:TunnelMsg):boolean=>{
+        if(this.#peers.get(key)!==peer)return false;
+        const control=message.t==='ws_close'||message.t==='ws_server'&&message.frame.op==='resync_required';
+        if(this.#send(peer.cipher.seal(message),control ? 16*1048576 : 4*1048576))return true;
+        return message.t==='res' && this.#send(peer.cipher.seal({t:'res',id:message.id,status:413,body:{error:{code:'payload_too_large',message:'Response exceeds relay frame limit'}}}));
       };
-      this.#handler.onMessage(key,data,respond,peer.controller.signal);
+      this.#handler.onMessage(key,data,respond,peer.controller.signal,()=>socket?.bufferedAmount ?? 0,()=>socket?.terminate());
     }
   }
 

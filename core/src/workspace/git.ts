@@ -1,14 +1,22 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readlink, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, dirname } from 'node:path';
 import { matchesGlob } from 'node:path';
+import { tmpdir } from 'node:os';
+import { PathBackup,ProtectedPathError,treeManifest,treeUnchanged } from './protection.ts';
 import type { Checkpoint, CheckpointReason, DiffFileSummary, MergeRequest, MergeResult, Workspace, WorkspaceDiff } from '../protocol/index.ts';
 import { ApiError, decode, digest, encode, id } from '../store/repo.ts';
 import type { Repo, Row } from '../store/repo.ts';
 
 const exec = promisify(execFile);
 const forced = new Set(['quota_pause','manual','task_start','pre_rollback']);
+type Guard = { workspaceId:string; files:PathBackup; violated:boolean };
+type GuardGroup = { backupRoot:string; metadata:PathBackup; guards:Set<Guard> };
+export interface ProtectedWorkspace { verify():Promise<void>; close():Promise<void> }
+const newObject=(path:string,exists:boolean)=>!exists && /^objects\/[0-9a-f]{2}(?:\/[0-9a-f]{38}|\/[0-9a-f]{62})?$/.test(path);
+const refChange=(path:string,ref:string)=>[ref,'logs/'+ref].some(target=>path===target || target.startsWith(path+'/'));
+const worktreeChange=(path:string)=>path==='worktrees'||path.startsWith('worktrees/');
 const identity = ['-c','user.name=Quorum','-c','user.email=quorum@localhost'];
 
 export function checkpointFrom(row: Row): Checkpoint {
@@ -39,14 +47,18 @@ export class GitManager {
   #repo: Repo;
   #home: string;
   #metadata = new Map<string, Promise<unknown>>();
+  #guards=new Map<string,GuardGroup>();
 
   constructor(repo: Repo, home: string) { this.#repo = repo; this.#home = home; }
 
   async command(cwd: string, args: string[], extra: NodeJS.ProcessEnv = {}): Promise<string> {
-    const env = { ...process.env, GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0' };
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0' };
     delete (env as NodeJS.ProcessEnv).GIT_DIR;
     delete (env as NodeJS.ProcessEnv).GIT_WORK_TREE;
     delete (env as NodeJS.ProcessEnv).GIT_INDEX_FILE;
+    delete (env as NodeJS.ProcessEnv).GIT_COMMON_DIR;
+    delete (env as NodeJS.ProcessEnv).GIT_OBJECT_DIRECTORY;
+    delete (env as NodeJS.ProcessEnv).GIT_ALTERNATE_OBJECT_DIRECTORIES;
     return (await exec('git',['-C',cwd,...args],{ env:{...env,...extra},maxBuffer:16*1024*1024,timeout:120000 })).stdout;
   }
 
@@ -68,8 +80,94 @@ export class GitManager {
     finally { if (this.#metadata.get(key) === next) this.#metadata.delete(key); }
   }
 
+  async #checkMetadata(group:GuardGroup):Promise<void> {
+    if(await group.metadata.restoreChanges()){
+      for(const guard of group.guards)guard.violated=true;
+      throw new ProtectedPathError();
+    }
+  }
+
+  async #checkFiles(guard:Guard):Promise<void> {
+    if(await guard.files.restoreChanges())guard.violated=true;
+    if(guard.violated)throw new ProtectedPathError();
+  }
+
+  // Daemon-owned changes to the shared Git store (including objects written to
+  // a temporary index) are bracketed under the same lock as guard checks.
+  async #mutateMetadata<T>(key:string,work:()=>Promise<T>,allow:(path:string,existed:boolean)=>boolean,workspaceId?:string):Promise<T> {
+    return this.serialize(key,async()=>{
+      const group=this.#guards.get(key);
+      if(!group)return work();
+      await this.#checkMetadata(group);
+      for(const guard of group.guards)if(guard.workspaceId===workspaceId)await this.#checkFiles(guard);
+      try{return await work();}
+      finally {
+        if(await group.metadata.acceptChanges(group.backupRoot,allow)){
+          for(const guard of group.guards)guard.violated=true;
+          throw new ProtectedPathError();
+        }
+      }
+    });
+  }
+
+  async #metadataKey(ws:Workspace,env?:NodeJS.ProcessEnv):Promise<string>{
+    for(const [key,group] of this.#guards)if([...group.guards].some(guard=>guard.workspaceId===ws.id))return key;
+    return this.commonDir(ws,env);
+  }
+
+  async protect(ws:Workspace):Promise<ProtectedWorkspace>{
+    const env=await this.#env(ws);
+    const key=await this.#metadataKey(ws,env);
+    return this.serialize(key,async()=>{
+      let group=this.#guards.get(key);
+      if(group)await this.#checkMetadata(group);
+      const backupRoot=group?.backupRoot ?? await mkdtemp(join(tmpdir(),'quorum-guard-'));
+      const patterns=[...ws.policy.protectedPaths,'.git/**'];
+      let files:PathBackup|undefined;
+      try{
+        files=await PathBackup.capture(ws.path,patterns,backupRoot,key===join(ws.path,'.git') ? ['.git']:[]);
+        if(!group){
+          group={metadata:await PathBackup.capture(key,['**'],backupRoot),guards:new Set(),backupRoot};
+          this.#guards.set(key,group);
+        }
+      }catch(error){
+        await files?.close();
+        if(!group)await rm(backupRoot,{recursive:true,force:true});
+        throw error;
+      }
+      const activeGroup=group;
+      const guard={workspaceId:ws.id,files,violated:false};
+      activeGroup.guards.add(guard);
+      const verify=async()=>{
+        try {await this.#checkMetadata(activeGroup);}
+        finally {await this.#checkFiles(guard);}
+      };
+      return {
+        verify:()=>this.serialize(key,verify),
+        close:()=>this.serialize(key,async()=>{
+          if(!activeGroup.guards.has(guard))return;
+          try {await verify();}
+          finally{
+            activeGroup.guards.delete(guard);
+            await files.close();
+            if(!activeGroup.guards.size){this.#guards.delete(key);await rm(activeGroup.backupRoot,{recursive:true,force:true});}
+          }
+        }),
+      };
+    });
+  }
+
   async archive(ws:Workspace,sha:string,file:string):Promise<void> {
-    await this.command(ws.path,['archive','--format=tar','--output='+file,sha],await this.#env(ws));
+    const env=await this.#env(ws);
+    const key=await this.#metadataKey(ws,env);
+    await this.serialize(key,async()=>{
+      const group=this.#guards.get(key);
+      if(group) {
+        await this.#checkMetadata(group);
+        for(const guard of group.guards)if(guard.workspaceId===ws.id)await this.#checkFiles(guard);
+      }
+      await this.command(ws.path,['archive','--format=tar','--output='+file,sha],env);
+    });
   }
 
   async commonDir(ws: Workspace, env: NodeJS.ProcessEnv = {}): Promise<string> {
@@ -91,15 +189,15 @@ export class GitManager {
 
   async checkpoint(ws: Workspace, reason: CheckpointReason, label: string, meta: { taskId?: string; nodeRunId?: string } = {}): Promise<Checkpoint> {
     const env = await this.#env(ws);
-    return this.serialize(await this.commonDir(ws,env),async () => {
+    const checkpointId=id('ckpt');
+    const ref='refs/quorum/checkpoints/'+(meta.taskId ?? '_')+'/'+checkpointId;
+    return this.#mutateMetadata(await this.#metadataKey(ws,env),async () => {
       const row = this.#repo.get('SELECT * FROM checkpoints WHERE workspace_id=? AND task_id IS ? ORDER BY created_at DESC,rowid DESC LIMIT 1',ws.id,meta.taskId ?? null);
       const parent = row && checkpointFrom(row);
       const tree = await this.#withIndex(ws,env,async index => (await this.command(ws.path,['write-tree'],index)).trim());
       const head = parent?.sha ?? (await this.command(ws.path,['rev-parse','--verify','HEAD'],env).catch(() => '')).trim();
       if (parent && !forced.has(reason) && tree === (await this.command(ws.path,['rev-parse',parent.sha+'^{tree}'],env)).trim()) return parent;
       const sha = (await this.command(ws.path,[...identity,'commit-tree',tree,...(head ? ['-p',head] : []),'-m','quorum('+reason+'): '+label],env)).trim();
-      const checkpointId = id('ckpt');
-      const ref = 'refs/quorum/checkpoints/'+(meta.taskId ?? '_')+'/'+checkpointId;
       const diff = await this.#diff(ws,head || await this.#emptyTree(ws,env),sha,env);
       await this.command(ws.path,['update-ref',ref,sha],env);
       const checkpoint: Checkpoint = { id:checkpointId,workspaceId:ws.id,...meta,sha,ref,label,reason,...(parent ? { parentCheckpointId:parent.id } : {}),stats:diff.stats,createdAt:Date.now() };
@@ -113,7 +211,7 @@ export class GitManager {
         throw error;
       }
       return checkpoint;
-    });
+    },(path,exists)=>newObject(path,exists)||refChange(path,ref),ws.id);
   }
 
   async #diff(ws: Workspace, base: string, head: string, env: NodeJS.ProcessEnv, format: 'stat' | 'patch' = 'stat', paths: string[] = [], maxBytes = 131072): Promise<WorkspaceDiff> {
@@ -153,11 +251,13 @@ export class GitManager {
   async diff(ws: Workspace, requestedBase = 'HEAD', format: 'stat' | 'patch' = 'stat', paths: string[] = [], maxBytes?: number): Promise<WorkspaceDiff> {
     for (const path of paths) await workspacePath(ws.path,path);
     const env = await this.#env(ws);
-    const checkpoint = this.#repo.get('SELECT sha FROM checkpoints WHERE id=? AND workspace_id=?',requestedBase,ws.id);
-    const base = (await this.command(ws.path,['rev-parse','--verify','--end-of-options',String(checkpoint?.sha ?? requestedBase)+'^{commit}'],env).catch(() => '')).trim();
-    if (!base && requestedBase !== 'HEAD') throw new ApiError(404,'not_found','Git base not found');
-    const resolved=base || await this.#emptyTree(ws,env);
-    return this.#withIndex(ws,env,index => this.#diff(ws,resolved,'worktree',index,format,paths,maxBytes));
+    return this.#mutateMetadata(await this.#metadataKey(ws,env),async()=>{
+      const checkpoint = this.#repo.get('SELECT sha FROM checkpoints WHERE id=? AND workspace_id=?',requestedBase,ws.id);
+      const base = (await this.command(ws.path,['rev-parse','--verify','--end-of-options',String(checkpoint?.sha ?? requestedBase)+'^{commit}'],env).catch(() => '')).trim();
+      if (!base && requestedBase !== 'HEAD') throw new ApiError(404,'not_found','Git base not found');
+      const resolved=base || await this.#emptyTree(ws,env);
+      return this.#withIndex(ws,env,index => this.#diff(ws,resolved,'worktree',index,format,paths,maxBytes));
+    },newObject,ws.id);
   }
 
   async rollback(ws: Workspace, target: Checkpoint, path?: string): Promise<Checkpoint> {
@@ -176,67 +276,78 @@ export class GitManager {
     if(target.workspaceId!==ws.id)throw new ApiError(422,'validation_failed','Checkpoint belongs to another workspace');
     if(!paths.length)return;
     const env=await this.#env(ws);
-    await this.#withIndex(ws,env,async index=>{
+    await this.#mutateMetadata(await this.#metadataKey(ws,env),()=>this.#withIndex(ws,env,async index=>{
       for(const path of paths){
         const absolute=await workspacePath(ws.path,path);
         const tracked=await this.command(ws.path,['ls-tree',target.sha,'--',':(literal)'+path],env);
         if(tracked)await this.command(ws.path,['restore','--source='+target.sha,'--worktree','--',':(literal)'+path],index);
         else await rm(absolute,{force:true});
       }
-    });
+    }),newObject,ws.id);
   }
 
   async readOnlySnapshot(ws: Workspace, checkpoint: Checkpoint): Promise<{ path: string; close: () => Promise<void> }> {
-    const env = await this.#env(ws);
-    const key = await this.commonDir(ws,env);
-    const root = join(this.#home,'snapshots',ws.id);
-    await mkdir(root,{ recursive:true });
-    const directory = await mkdtemp(join(root,checkpoint.id+'-'));
-    const path = join(directory,'tree');
-    try { await this.serialize(key,() => this.command(ws.path,['worktree','add','--detach',path,checkpoint.sha],env)); }
-    catch (error) { await rm(directory,{ recursive:true,force:true }); throw error; }
-    async function modes(dir: string, writable: boolean): Promise<void> {
-      if (writable) await chmod(dir,0o755);
-      for (const entry of await readdir(dir,{ withFileTypes:true })) {
-        if (entry.name === '.git' || entry.isSymbolicLink()) continue;
-        const child = join(dir,entry.name);
-        if (entry.isDirectory()) await modes(child,writable);
-        else if (entry.isFile()) {
-          const mode = (await stat(child)).mode;
-          await chmod(child,writable ? mode | 0o200 : mode & ~0o222);
+    const directory=await mkdtemp(join(tmpdir(),'quorum-read-'));
+    const archive=join(directory,'tree.tar'),path=join(directory,'tree');
+    let closed=false;
+    async function modes(dir:string,writable:boolean):Promise<void>{
+      if(!(await lstat(dir)).isDirectory())return;
+      if(writable)await chmod(dir,0o755);
+      for(const entry of await readdir(dir,{withFileTypes:true})){
+        const child=join(dir,entry.name);
+        if(entry.isSymbolicLink()){
+          if(!writable) {
+            const link=await readlink(child);
+            const target=relative(path,resolve(dirname(child),link));
+            if(isAbsolute(link)||target==='..'||target.startsWith('../'))await rm(child);
+          }
+          continue;
         }
+        if(entry.isDirectory())await modes(child,writable);
+        else if(entry.isFile()&&!writable)await chmod(child,(await lstat(child)).mode & ~0o222);
       }
-      if (!writable) await chmod(dir,0o555);
+      if(!writable)await chmod(dir,0o555);
     }
-    await modes(path,false);
-    return { path,close:async () => {
-      const dirty = await this.command(path,['status','--porcelain','--untracked-files=all']);
-      await modes(path,true);
-      await this.serialize(key,() => this.command(ws.path,['worktree','remove','--force',path],env));
+    const cleanup=async()=>{
+      await modes(path,true).catch(()=>{});
       await rm(directory,{recursive:true,force:true});
-      if (dirty) throw new Error('E_READ_ONLY_VIOLATION');
-    } };
+    };
+    try {
+      await mkdir(path);
+      await this.archive(ws,checkpoint.sha,archive);
+      await exec('tar',['-xf',archive,'-C',path],{timeout:120000});
+      await rm(archive);
+      await modes(path,false);
+      const before=await treeManifest(path);
+      return {path,close:async()=>{
+        if(closed)return;
+        closed=true;
+        try {
+          if(!await treeUnchanged(path,before).catch(()=>false))throw new Error('E_READ_ONLY_VIOLATION');
+        }finally{await cleanup();}
+      }};
+    }catch(error){await cleanup();throw error;}
   }
 
   async addWorktree(ws: Workspace, taskId: string, lane: string, branch: string, base: string): Promise<string> {
     if (!/^[A-Za-z0-9_-]+$/.test(lane) || branch.startsWith('-')) throw new ApiError(422,'validation_failed','Invalid worktree lane or branch');
-    const key = await this.commonDir(ws);
+    const key = await this.#metadataKey(ws);
     const path = join(this.#home,'worktrees',digest(key).slice(0,8),taskId,lane);
     await mkdir(dirname(path),{ recursive:true });
-    await this.serialize(key,async () => { await this.command(ws.path,['worktree','add','-b',branch,path,base]); });
+    await this.#mutateMetadata(key,async () => { await this.command(ws.path,['worktree','add','-b',branch,path,base]); },path=>worktreeChange(path)||refChange(path,'refs/heads/'+branch));
     return path;
   }
 
   async removeWorktree(parent: Workspace, path: string, branch?: string): Promise<void> {
-    await this.serialize(await this.commonDir(parent),async () => {
+    await this.#mutateMetadata(await this.#metadataKey(parent),async () => {
       await this.command(parent.path,['worktree','remove','--force',path]);
       if (branch) await this.command(parent.path,['branch','-D','--',branch]);
-    });
+    },path=>worktreeChange(path)||!!branch&&refChange(path,'refs/heads/'+branch));
   }
 
   async merge(ws: Workspace, lanes: { branch: string; sha: string }[], targetBranch: string, strategy: MergeRequest['strategy']): Promise<MergeResult> {
     const ref = 'refs/heads/'+targetBranch;
-    return this.serialize(await this.commonDir(ws),async () => {
+    return this.#mutateMetadata(await this.#metadataKey(ws),async () => {
       const checked = async () => (await this.command(ws.path,['worktree','list','--porcelain'])).split('\n').includes('branch '+ref);
       if (await checked()) throw new ApiError(409,'conflict','Target branch is checked out');
       const tip = (await this.command(ws.path,['rev-parse','--verify','--end-of-options',ref])).trim();
@@ -267,7 +378,7 @@ export class GitManager {
         await this.command(ws.path,['worktree','remove','--force',path]);
         await rm(dir,{ recursive:true,force:true });
       }
-    });
+    },(path,exists)=>newObject(path,exists)||worktreeChange(path)||refChange(path,ref));
   }
 
   async pullRequest(ws: Workspace, branch: string, title: string, body: string, draft: boolean, sha?:string): Promise<{ url: string }> {

@@ -10,7 +10,7 @@ import type { Caller } from '../tools/invoke.ts';
 
 export type Transport='loopback'|'remote'|'relay';
 export interface RouteContext {
-  params: Record<string,string>; query:URLSearchParams; caller:Caller; signal:AbortSignal; transport:Transport;
+  params: Record<string,string>; query:URLSearchParams; caller:Caller; signal:AbortSignal; transport:Transport; source?:string;
   body<T>():T;
 }
 type Method='GET'|'POST'|'PUT'|'PATCH'|'DELETE';
@@ -52,7 +52,7 @@ export class Router {
 
   authenticate(token: string|undefined,transport:Transport): Caller|undefined { return token ? this.#auth(token,transport) : undefined; }
 
-  async dispatch(method:string,path:string,headers:Record<string,string|undefined>,input:unknown,transport:Transport,signal:AbortSignal):Promise<Response> {
+  async dispatch(method:string,path:string,headers:Record<string,string|undefined>,input:unknown,transport:Transport,signal:AbortSignal,source?:string):Promise<Response> {
     try {
       if (!path.startsWith('/')||path.startsWith('//')) throw new ApiError(400,'bad_request','Invalid request path');
       const url=new URL(path,'http://localhost');
@@ -76,7 +76,7 @@ export class Router {
       const params=Object.fromEntries(keys.map((key,index)=>[key,match[index+1]!]));
       const invoke=async ():Promise<Response>=>{
         try {
-          const payload=await route.handler({params,query:url.searchParams,caller,signal,transport,body:()=>body as never});
+          const payload=await route.handler({params,query:url.searchParams,caller,signal,transport,...(source ? {source} : {}),body:()=>body as never});
           const status=route.status ?? 200;
           return {status,...(status===204 || payload===undefined ? {} : {body:JSON.parse(encode(payload)) as JsonValue})};
         } catch(error){return errorResponse(error);}
@@ -127,7 +127,7 @@ export function listener(router:Router,transport:Transport,tls?:{key:Buffer;cert
       const body=await parseBody(request);
       result=await router.dispatch(request.method ?? 'GET',request.url ?? '/',{
         authorization:request.headers.authorization,'idempotency-key':typeof request.headers['idempotency-key']==='string' ? request.headers['idempotency-key']:undefined,
-      },body,transport,controller.signal);
+      },body,transport,controller.signal,request.socket.remoteAddress);
     } catch(error){result=errorResponse(error);}
     if(response.destroyed)return;
     response.writeHead(result.status,{'Cache-Control':'no-store',...(result.body===undefined ? {} : {'Content-Type':'application/json; charset=utf-8'}),...result.headers});

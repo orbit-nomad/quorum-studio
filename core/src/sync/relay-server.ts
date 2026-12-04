@@ -45,7 +45,14 @@ export async function relayServer(options: {host:string;port:number;data:string;
   const server=options.cert && options.key ? createTlsServer({cert:options.cert,key:options.key}) : createServer();
   server.on('request',(_request,response)=>{response.writeHead(404).end();});
   const websocket=new WebSocketServer({noServer:true,maxPayload:1048576,perMessageDeflate:false});
-  const send=(socket:WebSocket,frame:RelayFrame)=>{if (socket.readyState===WebSocket.OPEN && socket.bufferedAmount<=4*1048576) socket.send(JSON.stringify(frame));};
+  const send=(socket:WebSocket,frame:RelayFrame)=>{
+    if (socket.readyState!==WebSocket.OPEN) return;
+    if (socket.bufferedAmount>4*1048576) {
+      socket.close(4008,'Backpressure limit');
+      return;
+    }
+    socket.send(JSON.stringify(frame));
+  };
   server.on('upgrade',(request,socket,head)=>{
     if (request.url!=='/v1/link') {socket.end('HTTP/1.1 404 Not Found\r\n\r\n'); return;}
     websocket.handleUpgrade(request,socket,head,ws=>websocket.emit('connection',ws,request));

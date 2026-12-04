@@ -83,7 +83,9 @@ export class Approvals {
       const updated: Approval={...approval,state:request.decision==='deny' ? 'denied':'allowed',decision:request.decision,resolvedAt:Date.now(),
         resolvedBy:{deviceId:caller.id,deviceName:caller.name},...(request.note === undefined ? {} : {note:request.note})};
       this.#repo.writeApproval(updated,key);
-      if (request.decision==='always_allow' && approval.tool) this.#repo.run('INSERT INTO policy_rules(tool,workspace_id,agent_id,provenance,decision,created_at) VALUES(?,?,?,?,?,?)',approval.tool,approval.workspaceId ?? null,approval.agentId ?? null,approval.provenance,'allow',Date.now());
+      if (request.decision==='always_allow' && approval.tool) this.#repo.run(`INSERT INTO policy_rules(tool,workspace_id,agent_id,provenance,decision,created_at)
+        VALUES(?,?,?,?,'allow',?) ON CONFLICT DO UPDATE SET decision=excluded.decision,created_at=excluded.created_at`,
+        approval.tool,approval.workspaceId ?? null,approval.agentId ?? null,approval.provenance,Date.now());
       return updated;
     });
     this.#pending.get(approvalId)?.({ approval:resolved,...(request.grantIterations === undefined ? {} : {grantIterations:request.grantIterations}) });
