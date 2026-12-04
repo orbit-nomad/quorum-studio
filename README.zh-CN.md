@@ -17,6 +17,7 @@
   <img src="https://img.shields.io/badge/Apple-macOS%20%7C%20iOS%20%7C%20watchOS-0F172A?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms">
   <img src="https://img.shields.io/badge/MCP-Hub%20%2B%20Transceiver%20Bridge-7C3AED?style=flat-square" alt="MCP Hub">
   <img src="https://img.shields.io/badge/Sync-LAN%20%7C%20Tailscale%20%7C%20E2EE%20Relay-059669?style=flat-square" alt="Private Sync">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" alt="MIT License"></a>
 </p>
 
 ---
@@ -203,3 +204,7 @@ quorum-studio/
 - [`smilingsand/transceiver`](https://github.com/smilingsand/transceiver)（fork 自 `mark9804/transceiver`）— 双向 MCP 桥接与显式来源标记的 ChatGPT ↔ Codex 协作范式。
 - [`stablyai/orca`](https://github.com/stablyai/orca) — 多 Agent 车队编排、Worktree 隔离与远端运行时设计参考。
 - [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) — 桌面端与移动端统一控制平面交互参考。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

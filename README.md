@@ -17,6 +17,7 @@
   <img src="https://img.shields.io/badge/Apple-macOS%20%7C%20iOS%20%7C%20watchOS-0F172A?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms">
   <img src="https://img.shields.io/badge/MCP-Hub%20%2B%20Transceiver%20Bridge-7C3AED?style=flat-square" alt="MCP Hub">
   <img src="https://img.shields.io/badge/Sync-LAN%20%7C%20Tailscale%20%7C%20E2EE%20Relay-059669?style=flat-square" alt="Private Sync">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" alt="MIT License"></a>
 </p>
 
 ---
@@ -203,3 +204,7 @@ Quorum Studio was designed, engineered, audited, and polished by a four-agent te
 - [`smilingsand/transceiver`](https://github.com/smilingsand/transceiver) (fork of `mark9804/transceiver`) — Bidirectional MCP bridge & provenance-tagged ChatGPT ↔ Codex handoff.
 - [`stablyai/orca`](https://github.com/stablyai/orca) — Multi-agent fleet orchestration, Git worktree isolation, and remote runtimes.
 - [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) — Unified desktop & mobile control plane for coding agents.
+
+## License
+
+Released under the [MIT License](LICENSE).
