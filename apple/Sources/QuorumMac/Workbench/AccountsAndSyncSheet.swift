@@ -9,6 +9,15 @@ public final class AccountsSheetState {
     public var activeTab: Int = 0
     public var relayUrlDraft: String = ""
     public var pairingOffer: PairingOffer?
+    public var showAddAccountForm: Bool = false
+    public var newLabel: String = ""
+    public var newProvider: Provider = .openai
+    public var newKind: AccountKind = .relay
+    public var newBaseUrl: String = ""
+    public var newModelsText: String = "gpt-6.2-sol"
+    public var newSecret: String = ""
+    public var newPriority: Int64 = 10
+    public var formMessage: String?
     public init() {}
 }
 
@@ -62,6 +71,14 @@ public struct AccountsAndSyncSheet: View {
                     Toggle("Strict Quota Pause (pause workflow when any account exhausts)", isOn: $store.strictPauseOnQuotaExhausted)
                         .font(.system(size: 12.5, weight: .medium))
                     Spacer()
+                    Button {
+                        sheetState.showAddAccountForm.toggle()
+                    } label: {
+                        Label("Add Account / Relay", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
                     Button("Refresh Balances") {
                         Task { try? await store.apiClient.refreshQuotas(); await store.refreshAll() }
                     }
@@ -70,6 +87,58 @@ public struct AccountsAndSyncSheet: View {
                 }
                 .padding(12)
                 .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 10))
+
+                if sheetState.showAddAccountForm {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Register Official Account or API Relay (Stored in macOS Keychain)")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        HStack(spacing: 8) {
+                            TextField("Label (e.g. OpenAI Relay #2)", text: $sheetState.newLabel)
+                                .textFieldStyle(.roundedBorder)
+                            Picker("Provider", selection: $sheetState.newProvider) {
+                                Text("OpenAI").tag(Provider.openai)
+                                Text("Anthropic").tag(Provider.anthropic)
+                                Text("Google").tag(Provider.google)
+                                Text("DeepSeek").tag(Provider.deepseek)
+                                Text("Custom").tag(Provider.custom)
+                            }
+                            .frame(width: 130)
+                            Picker("Kind", selection: $sheetState.newKind) {
+                                Text("API Relay").tag(AccountKind.relay)
+                                Text("Official API").tag(AccountKind.officialApi)
+                                Text("Official CLI").tag(AccountKind.officialCli)
+                            }
+                            .frame(width: 130)
+                        }
+                        HStack(spacing: 8) {
+                            TextField("Models (comma-separated, e.g. gpt-6.2-sol)", text: $sheetState.newModelsText)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                            if sheetState.newKind == .relay {
+                                TextField("Relay Base URL (https://.../v1)", text: $sheetState.newBaseUrl)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12, design: .monospaced))
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            SecureField("API Key / Secret (write-only → Keychain)", text: $sheetState.newSecret)
+                                .textFieldStyle(.roundedBorder)
+                            Button("Save Account") {
+                                Task { await addAccount() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(sheetState.newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        if let msg = sheetState.formMessage {
+                            Text(msg)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(QuorumTheme.accent(scheme))
+                        }
+                    }
+                    .padding(12)
+                    .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(QuorumTheme.accent(scheme).opacity(0.4), lineWidth: 1))
+                }
 
                 ForEach(store.accounts) { account in
                     let quota = store.quotaOverview.items.first(where: { $0.accountId == account.id })
@@ -234,5 +303,51 @@ public struct AccountsAndSyncSheet: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(QuorumTheme.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func addAccount() async {
+        let models = sheetState.newModelsText
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let dialect: ApiDialect? = switch sheetState.newProvider {
+        case .anthropic: .anthropic
+        case .google: .gemini
+        default: .openai
+        }
+        let req = CreateAccountRequest(
+            label: sheetState.newLabel.trimmingCharacters(in: .whitespacesAndNewlines),
+            provider: sheetState.newProvider,
+            kind: sheetState.newKind,
+            dialect: sheetState.newKind == .officialCli ? nil : dialect,
+            baseUrl: sheetState.newBaseUrl.isEmpty ? nil : sheetState.newBaseUrl,
+            models: models.isEmpty ? ["gpt-6.2-sol"] : models,
+            priority: sheetState.newPriority,
+            secret: sheetState.newSecret.isEmpty ? nil : sheetState.newSecret
+        )
+        if store.connectionState.isLive {
+            do {
+                _ = try await store.apiClient.createAccount(req)
+                await store.refreshAll()
+                sheetState.formMessage = "Saved to daemon & macOS Keychain."
+                sheetState.newLabel = ""
+                sheetState.newSecret = ""
+                sheetState.showAddAccountForm = false
+            } catch {
+                sheetState.formMessage = error.localizedDescription
+            }
+        } else {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            store.accounts.append(Account(
+                id: "acct_local_\(UUID().uuidString.prefix(6))",
+                label: req.label, provider: req.provider, kind: req.kind,
+                dialect: req.dialect, baseUrl: req.baseUrl, models: req.models,
+                priority: req.priority ?? 10, hasSecret: req.secret != nil,
+                createdAt: now, updatedAt: now
+            ))
+            sheetState.newLabel = ""
+            sheetState.newSecret = ""
+            sheetState.showAddAccountForm = false
+        }
     }
 }

@@ -2,26 +2,30 @@ import QuorumKit
 import SwiftUI
 
 public enum QuorumTheme {
-    // MARK: - Adaptive Semantic Palette
+    // MARK: - Adaptive Semantic Palette ("Precision Research Observatory")
 
     public static func canvas(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x0E1116) : Color(hex: 0xF6F7F9)
+        scheme == .dark ? Color(hex: 0x0C1017) : Color(hex: 0xF5F7FA)
     }
 
     public static func surfaceElevated(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x161B24) : Color(hex: 0xFFFFFF)
+        scheme == .dark ? Color(hex: 0x151B26) : Color(hex: 0xFFFFFF)
     }
 
     public static func surfaceSubtle(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x1C2330) : Color(hex: 0xEEF1F6)
+        scheme == .dark ? Color(hex: 0x1B2332) : Color(hex: 0xECEFF5)
+    }
+
+    public static func surfaceHover(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.055) : Color(hex: 0x0F172A).opacity(0.045)
     }
 
     public static func rimBorder(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.09) : Color(hex: 0x0F172A).opacity(0.09)
+        scheme == .dark ? Color.white.opacity(0.095) : Color(hex: 0x0F172A).opacity(0.09)
     }
 
     public static func inkPrimary(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0xF1F5F9) : Color(hex: 0x0F172A)
+        scheme == .dark ? Color(hex: 0xF3F6FA) : Color(hex: 0x0F172A)
     }
 
     public static func inkSecondary(_ scheme: ColorScheme) -> Color {
@@ -47,7 +51,7 @@ public enum QuorumTheme {
         }
     }
 
-    // MARK: - Agent Identity Colors & Icons
+    // MARK: - Agent Identity Colors & Symbols
 
     public static func agentColor(_ agentId: String?, scheme: ColorScheme = .dark) -> Color {
         switch agentId?.lowercased() {
@@ -86,18 +90,40 @@ public enum QuorumTheme {
         }
     }
 
-    // MARK: - Fluid Springs (WWDC Fluid Interfaces)
+    // MARK: - Fluid Motion Curves (WWDC Fluid Interfaces & Emil Design Eng)
 
+    /// Critically damped UI transition (zero overshoot, snappy under 300ms).
     public static func uiSpring(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.32, bounce: 0.0)
+        reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.26, bounce: 0.0)
     }
 
+    /// Subtle momentum morph for Notch/Edge HUD expansion.
     public static func hudMorphSpring(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.36, bounce: 0.14)
+        reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.12)
     }
 
+    /// Interactive drag/snap spring for screen-edge repositioning.
     public static func dragSnapSpring(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.18) : .interactiveSpring(response: 0.34, dampingFraction: 0.82)
+        reduceMotion ? .easeOut(duration: 0.16) : .interactiveSpring(response: 0.32, dampingFraction: 0.84)
+    }
+
+    /// Instant tactile press response (120ms ease-out).
+    public static let pressAnimation: Animation = .easeOut(duration: 0.12)
+}
+
+/// Instant pointer-down tactile feedback (`scale(0.97)`) following Apple & Emil Design Eng craft rules.
+public struct QuorumPressButtonStyle: ButtonStyle {
+    public let scale: CGFloat
+
+    public init(scale: CGFloat = 0.97) {
+        self.scale = scale
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(QuorumTheme.pressAnimation, value: configuration.isPressed)
     }
 }
 

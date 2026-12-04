@@ -1,13 +1,19 @@
+import Observation
 import QuorumKit
 import QuorumUI
 import SwiftUI
 
+@MainActor
+@Observable
+final class PhoneSessionUIState {
+    var draftMessage: String = ""
+    var showDiffSheet: Bool = false
+}
+
 struct PhoneSessionsView: View {
     @Environment(\.colorScheme) private var scheme
     @Bindable var store: QuorumAppStore
-
-    @State private var draftMessage: String = ""
-    @State private var showDiffSheet: Bool = false
+    @Bindable var ui: PhoneSessionUIState = PhoneSessionUIState()
 
     var body: some View {
         NavigationStack {
@@ -65,18 +71,19 @@ struct PhoneSessionsView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("Reply or steer agent…", text: $draftMessage)
+                TextField("Reply or steer agent…", text: $ui.draftMessage)
                     .textFieldStyle(.roundedBorder)
                 Button {
-                    let msg = draftMessage
-                    draftMessage = ""
+                    let msg = ui.draftMessage
+                    ui.draftMessage = ""
                     store.selectedSessionId = session.id
                     Task { await store.sendChatMessage(text: msg) }
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)
                 }
-                .disabled(draftMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .frame(minWidth: 44, minHeight: 44)
+                .disabled(ui.draftMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding()
             .background(.ultraThinMaterial)
@@ -84,10 +91,10 @@ struct PhoneSessionsView: View {
         .navigationTitle(session.title)
         .toolbar {
             ToolbarItem(placement: .automatic) {
-                Button("Diff") { showDiffSheet = true }
+                Button("Diff") { ui.showDiffSheet = true }
             }
         }
-        .sheet(isPresented: $showDiffSheet) {
+        .sheet(isPresented: $ui.showDiffSheet) {
             NavigationStack {
                 ScrollView {
                     if let diff = store.activeDiff {

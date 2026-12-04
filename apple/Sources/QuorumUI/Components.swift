@@ -1,18 +1,26 @@
 import QuorumKit
 import SwiftUI
 
-// MARK: - Circular Quota Ring Gauge
+// MARK: - Circular Quota Ring Gauge (Supports Percentage or Agent Symbol for Edge HUD)
 
 public struct QuotaRingGauge: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let snapshot: QuotaSnapshot
     public let size: CGFloat
     public let lineWidth: CGFloat
+    public let centerSymbol: String?
 
-    public init(snapshot: QuotaSnapshot, size: CGFloat = 34, lineWidth: CGFloat = 3.5) {
+    public init(
+        snapshot: QuotaSnapshot,
+        size: CGFloat = 34,
+        lineWidth: CGFloat = 3.5,
+        centerSymbol: String? = nil
+    ) {
         self.snapshot = snapshot
         self.size = size
         self.lineWidth = lineWidth
+        self.centerSymbol = centerSymbol
     }
 
     public var body: some View {
@@ -25,7 +33,12 @@ public struct QuotaRingGauge: View {
                 .trim(from: 0, to: ratio)
                 .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            if let pct = snapshot.usedPercent {
+                .animation(QuorumTheme.uiSpring(reduceMotion: reduceMotion), value: ratio)
+            if let centerSymbol {
+                Image(systemName: centerSymbol)
+                    .font(.system(size: max(10, size * 0.34), weight: .semibold))
+                    .foregroundStyle(QuorumTheme.inkPrimary(scheme))
+            } else if let pct = snapshot.usedPercent {
                 Text("\(Int(pct.rounded()))")
                     .font(.system(size: max(9, size * 0.28), weight: .semibold, design: .rounded))
                     .monospacedDigit()
@@ -41,10 +54,11 @@ public struct QuotaRingGauge: View {
     }
 }
 
-// MARK: - Horizontal Quota Row (Sidebar & Accounts)
+// MARK: - Horizontal Quota Row (Sidebar, HUD & Accounts)
 
 public struct QuotaBarRow: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let snapshot: QuotaSnapshot
     public let showBurnRate: Bool
 
@@ -90,6 +104,7 @@ public struct QuotaBarRow: View {
                     Capsule()
                         .fill(color)
                         .frame(width: max(4, proxy.size.width * (pct / 100.0)))
+                        .animation(QuorumTheme.uiSpring(reduceMotion: reduceMotion), value: pct)
                 }
             }
             .frame(height: 4)
@@ -247,7 +262,7 @@ public struct ApprovalActionBanner: View {
         .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(warningColor.opacity(0.45), lineWidth: 1)
+                .stroke(warningColor.opacity(0.48), lineWidth: 1)
         )
     }
 }
@@ -302,14 +317,16 @@ public struct QuotaPausedCard: View {
     }
 }
 
-// MARK: - Unified Diff Preview Card
+// MARK: - Unified Diff Preview Card (with Optional Per-File Revert)
 
 public struct UnifiedDiffCard: View {
     @Environment(\.colorScheme) private var scheme
     public let diff: WorkspaceDiff
+    public let onRevertFile: ((String) -> Void)?
 
-    public init(diff: WorkspaceDiff) {
+    public init(diff: WorkspaceDiff, onRevertFile: ((String) -> Void)? = nil) {
         self.diff = diff
+        self.onRevertFile = onRevertFile
     }
 
     public var body: some View {
@@ -344,6 +361,17 @@ public struct UnifiedDiffCard: View {
                         .font(.system(size: 11, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                    if let onRevertFile {
+                        Button {
+                            onRevertFile(file.path)
+                        } label: {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                        }
+                        .buttonStyle(QuorumPressButtonStyle())
+                        .help("Revert \(file.path)")
+                    }
                 }
             }
 
@@ -382,7 +410,7 @@ public struct UnifiedDiffCard: View {
     }
 }
 
-// MARK: - 24h Token Sparkline Bars (agent-hud-open inspired)
+// MARK: - 24h Token Sparkline Bars
 
 public struct TokenSparklineBars: View {
     @Environment(\.colorScheme) private var scheme
@@ -399,10 +427,39 @@ public struct TokenSparklineBars: View {
         HStack(alignment: .bottom, spacing: 3) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, val in
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(tint.opacity(0.3 + 0.7 * (val / peak)))
+                    .fill(tint.opacity(0.32 + 0.68 * (val / peak)))
                     .frame(maxWidth: .infinity, minHeight: 3, maxHeight: max(3, CGFloat(val / peak) * 26))
             }
         }
         .frame(height: 28, alignment: .bottom)
+    }
+}
+
+// MARK: - Non-Blocking Floating Feedback Toast (Sonner / Apple Style)
+
+public struct QuorumToastPill: View {
+    @Environment(\.colorScheme) private var scheme
+    public let message: String
+    public let icon: String
+
+    public init(message: String, icon: String = "checkmark.circle.fill") {
+        self.message = message
+        self.icon = icon
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(QuorumTheme.accent(scheme))
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(QuorumTheme.inkPrimary(scheme))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(QuorumTheme.rimBorder(scheme), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
     }
 }

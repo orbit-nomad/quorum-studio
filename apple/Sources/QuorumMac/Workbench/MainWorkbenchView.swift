@@ -19,10 +19,24 @@ public final class WorkbenchUIState {
     public var showPipelineEditor: Bool = false
     public var showAccountsSheet: Bool = false
     public var showCommandPalette: Bool = false
+    public var showNewTaskSheet: Bool = false
+    public var inspectedPipelineNodeId: String?
     public var composerText: String = ""
     public var selectedTargetAgent: String = "codex"
     public var showBurnRatesInDock: Bool = false
+    public var toastMessage: String?
+    public var toastTask: Task<Void, Never>?
     public init() {}
+
+    public func showToast(_ message: String) {
+        toastTask?.cancel()
+        toastMessage = message
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(2.6))
+            guard !Task.isCancelled else { return }
+            toastMessage = nil
+        }
+    }
 }
 
 public struct MainWorkbenchView: View {
@@ -57,6 +71,13 @@ public struct MainWorkbenchView: View {
         .toolbar {
             ToolbarItemGroup(placement: .automatic) {
                 Button {
+                    ui.showNewTaskSheet = true
+                } label: {
+                    Label("New", systemImage: "plus")
+                }
+                .help("New Task or Session (⌘N)")
+
+                Button {
                     ui.showPipelineEditor.toggle()
                 } label: {
                     Label("Pipeline", systemImage: "point.3.connected.trianglepath.dotted")
@@ -85,13 +106,19 @@ public struct MainWorkbenchView: View {
                 .help("Toggle Inspector (⌘⌥I)")
             }
         }
+        .sheet(isPresented: $ui.showNewTaskSheet) {
+            NewTaskSheet(store: store) { message in
+                ui.showToast(message)
+            }
+            .frame(width: 560, height: 420)
+        }
         .sheet(isPresented: $ui.showPipelineEditor) {
             PipelineEditorView(store: store)
                 .frame(minWidth: 760, minHeight: 540)
         }
         .sheet(isPresented: $ui.showAccountsSheet) {
             AccountsAndSyncSheet(store: store)
-                .frame(minWidth: 720, minHeight: 560)
+                .frame(minWidth: 720, minHeight: 580)
         }
         .sheet(isPresented: $ui.showCommandPalette) {
             CommandPaletteView(
@@ -102,9 +129,20 @@ public struct MainWorkbenchView: View {
             )
             .frame(width: 520, height: 380)
         }
+        .overlay(alignment: .bottom) {
+            if let toast = ui.toastMessage {
+                QuorumToastPill(message: toast)
+                    .padding(.bottom, 76)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(QuorumTheme.uiSpring(reduceMotion: reduceMotion), value: ui.toastMessage)
         .background {
             Button("") { ui.showCommandPalette = true }
                 .keyboardShortcut("k", modifiers: .command)
+                .hidden()
+            Button("") { ui.showNewTaskSheet = true }
+                .keyboardShortcut("n", modifiers: .command)
                 .hidden()
             Button("") {
                 withAnimation(QuorumTheme.uiSpring(reduceMotion: reduceMotion)) { ui.showInspector.toggle() }
@@ -421,52 +459,93 @@ public struct MainWorkbenchView: View {
     }
 
     private func pipelineStrip(doc: WorkflowDocument) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(doc.definition.nodes.enumerated()), id: \.element.id) { idx, node in
-                    let run = store.selectedTaskDetail?.nodes.first(where: { $0.nodeId == node.id })
-                    let state = run?.state ?? .pending
-                    let accent = nodeStateColor(state)
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(doc.definition.nodes.enumerated()), id: \.element.id) { idx, node in
+                        let run = store.selectedTaskDetail?.nodes.first(where: { $0.nodeId == node.id })
+                        let state = run?.state ?? .pending
+                        let accent = nodeStateColor(state)
+                        let isSelected = ui.inspectedPipelineNodeId == node.id
 
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(accent)
-                            .frame(width: 7, height: 7)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(node.displayTitle)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(QuorumTheme.inkPrimary(scheme))
-                            if let iter = run?.iteration, let maxIter = run?.maxIterations {
-                                Text("Loop \(iter)/\(maxIter)")
-                                    .font(.system(size: 10, design: .rounded))
-                                    .monospacedDigit()
-                                    .foregroundStyle(accent)
+                        Button {
+                            withAnimation(QuorumTheme.uiSpring(reduceMotion: reduceMotion)) {
+                                ui.inspectedPipelineNodeId = isSelected ? nil : node.id
                             }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(accent)
+                                    .frame(width: 7, height: 7)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(node.displayTitle)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(QuorumTheme.inkPrimary(scheme))
+                                    if let iter = run?.iteration, let maxIter = run?.maxIterations {
+                                        Text("Loop \(iter)/\(maxIter)")
+                                            .font(.system(size: 10, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundStyle(accent)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                isSelected ? accent.opacity(0.14) : QuorumTheme.surfaceElevated(scheme),
+                                in: RoundedRectangle(cornerRadius: 9)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9)
+                                    .stroke(accent.opacity(isSelected || state == .running || state == .waitingApproval ? 0.7 : 0.22), lineWidth: isSelected ? 1.3 : 1)
+                            )
+                        }
+                        .buttonStyle(QuorumPressButtonStyle())
+
+                        if idx < doc.definition.nodes.count - 1 {
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(QuorumTheme.inkTertiary(scheme))
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(QuorumTheme.surfaceElevated(scheme), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(accent.opacity(state == .running || state == .waitingApproval ? 0.65 : 0.22), lineWidth: 1))
 
-                    if idx < doc.definition.nodes.count - 1 {
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(QuorumTheme.inkTertiary(scheme))
+                    Button {
+                        ui.showPipelineEditor = true
+                    } label: {
+                        Label("Customize", systemImage: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .medium))
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-
-                Button {
-                    ui.showPipelineEditor = true
-                } label: {
-                    Label("Customize", systemImage: "slider.horizontal.3")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+
+            if let selectedId = ui.inspectedPipelineNodeId,
+               let node = doc.definition.nodes.first(where: { $0.id == selectedId }) {
+                let run = store.selectedTaskDetail?.nodes.first(where: { $0.nodeId == selectedId })
+                HStack(spacing: 12) {
+                    AgentBadgePill(agentId: run?.agentId ?? node.primaryAgentAlias, model: run?.model)
+                    if let ckpt = run?.checkpointId {
+                        Label(String(ckpt.prefix(14)), systemImage: "flag.checkered")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                    }
+                    Text("Dependencies: \(node.needs.isEmpty ? "Entry" : node.needs.joined(separator: ", "))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(QuorumTheme.inkSecondary(scheme))
+                    Spacer()
+                    Button("Edit in DAG") {
+                        ui.showPipelineEditor = true
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 9)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
 
@@ -599,7 +678,9 @@ public struct MainWorkbenchView: View {
                         inspectorTasksView
                     case .changes:
                         if let diff = store.activeDiff {
-                            UnifiedDiffCard(diff: diff)
+                            UnifiedDiffCard(diff: diff) { path in
+                                ui.showToast("Requested revert for \(path)")
+                            }
                         } else {
                             Text("No uncommitted workspace changes.")
                                 .font(.system(size: 12.5))

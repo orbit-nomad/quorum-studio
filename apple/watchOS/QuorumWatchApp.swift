@@ -1,16 +1,23 @@
+import Observation
 import QuorumKit
 import QuorumUI
 import SwiftUI
 
+@MainActor
+@Observable
+final class QuorumWatchRuntime {
+    let store = QuorumAppStore()
+}
+
 @main
 struct QuorumWatchApp: App {
-    @State private var store = QuorumAppStore()
+    private let runtime = QuorumWatchRuntime()
 
     var body: some Scene {
         WindowGroup {
-            WatchRootView(store: store)
+            WatchRootView(store: runtime.store)
                 .task {
-                    await store.connect()
+                    await runtime.store.connect()
                 }
         }
     }

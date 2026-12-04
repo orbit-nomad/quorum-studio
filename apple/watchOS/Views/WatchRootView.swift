@@ -1,10 +1,17 @@
+import Observation
 import QuorumKit
 import QuorumUI
 import SwiftUI
 
+@MainActor
+@Observable
+final class WatchUIState {
+    var voiceNote: String = ""
+}
+
 struct WatchRootView: View {
     @Bindable var store: QuorumAppStore
-    @State private var voiceNote: String = ""
+    @Bindable var ui: WatchUIState = WatchUIState()
 
     var body: some View {
         TabView {
@@ -73,10 +80,10 @@ struct WatchRootView: View {
                         }
                         .buttonStyle(.borderedProminent)
 
-                        TextField("Voice steer…", text: $voiceNote)
+                        TextField("Voice steer…", text: $ui.voiceNote)
                             .onSubmit {
-                                let msg = voiceNote
-                                voiceNote = ""
+                                let msg = ui.voiceNote
+                                ui.voiceNote = ""
                                 Task { await store.sendChatMessage(text: msg) }
                             }
                     }
