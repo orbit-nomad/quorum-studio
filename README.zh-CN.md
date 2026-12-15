@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/quorum-banner.svg" alt="Quorum Studio — 原生 macOS 26 / iPhone / Apple Watch Liquid Glass 多 Agent 开发与科研平台" width="960" />
+<img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-banner.svg" alt="Quorum Studio — 原生 macOS 26 / iPhone / Apple Watch Liquid Glass 多 Agent 开发与科研平台" width="960" />
 
 <br />
 
@@ -30,9 +30,7 @@
   <a href="#-核心特性一览">核心特性</a> &bull;
   <a href="#-苹果三端原生交互体验">三端协同</a> &bull;
   <a href="#-快速开始">快速开始</a> &bull;
-  <a href="#-目录结构">目录结构</a> &bull;
-  <a href="docs/architecture.md">技术架构</a> &bull;
-  <a href="docs/design.md">设计规范</a>
+  <a href="#-目录结构">目录结构</a>
 </p>
 
 </div>
@@ -45,22 +43,23 @@
 
 ## 🏗️ 系统框架架构
 
-下图展示了 Quorum Studio 端到端系统框架——使用 LaTeX/TikZ 结合定制矢量风格图标排版绘制（[`docs/diagrams/framework.tex`](docs/diagrams/framework.tex) · [`docs/assets/framework.pdf`](docs/assets/framework.pdf) · [`docs/assets/icons/`](docs/assets/icons/)）。
+下图展示了 Quorum Studio 端到端系统框架——使用 LaTeX/TikZ 结合定制矢量风格图标排版绘制（[`assets/diagrams/framework.tex`](https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/framework.tex) · [`assets/framework.pdf`](https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/framework.pdf) · [`assets/icons/`](https://github.com/orbit-nomad/quorum-studio/tree/assets/assets/icons)）。
 
 <div align="center">
-  <img src="docs/assets/framework.png" alt="Quorum Studio 系统框架架构图（LaTeX/TikZ 绘制）" width="100%" />
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/framework.png" alt="Quorum Studio 系统框架架构图（LaTeX/TikZ 绘制）" width="100%" />
 </div>
 
 <details>
 <summary><strong>重新编译 LaTeX 系统框架图</strong></summary>
 
 ```bash
-cd docs/diagrams
+git fetch origin assets && git checkout assets
+cd assets/diagrams
 pdflatex -interaction=nonstopmode -output-directory=/tmp framework.tex
-cp /tmp/framework.pdf ../assets/framework.pdf
+cp /tmp/framework.pdf ../framework.pdf
 gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
    -dTextAlphaBits=4 -dGraphicsAlphaBits=4 \
-   -sOutputFile=../assets/framework.png ../assets/framework.pdf
+   -sOutputFile=../framework.png ../framework.pdf
 ```
 
 </details>
@@ -68,8 +67,8 @@ gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
 ### 工作区调度模式与默认六 Agent 协作模板
 
 <p align="center">
-  <img src="docs/assets/six-agent-template.png" alt="Quorum Studio 工作区模式与默认六 Agent 流水线（LaTeX/TikZ 绘制）" width="960" /><br />
-  <sub>由 LaTeX/TikZ 矢量排版绘制（源码：<a href="docs/diagrams/six-agent-template.tex">docs/diagrams/six-agent-template.tex</a>）· 声明式模板见 <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/six-agent-template.png" alt="Quorum Studio 工作区模式与默认六 Agent 流水线（LaTeX/TikZ 绘制）" width="960" /><br />
+  <sub>由 LaTeX/TikZ 矢量排版绘制（源码：<a href="https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/six-agent-template.tex">assets/diagrams/six-agent-template.tex</a>）· 声明式模板见 <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
 </p>
 
 ---
@@ -77,13 +76,13 @@ gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
 ## ✨ Liquid Glass 界面预览
 
 <p align="center">
-  <img src="docs/assets/ui-showcase-liquid-glass.png" alt="Quorum Studio macOS 26 / iOS 26 / watchOS 26 Liquid Glass 原生界面示意图" width="960" /><br />
-  <sub>macOS 26 主工作台（<code>NavigationSplitView</code> + 原生 <code>.inspector</code> + <code>GlassEffectContainer</code> 流水线条与底部多 AI 额度坞）· 刘海悬浮 HUD · iOS 26 <code>Pulse</code> 悬浮液态玻璃底栏与底部附属条 · watchOS 26 抬腕一键审批（<a href="docs/diagrams/generate_ui_showcase.py">Python 绘制源码</a>）</sub>
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/ui-showcase-liquid-glass.png" alt="Quorum Studio macOS 26 / iOS 26 / watchOS 26 Liquid Glass 原生界面示意图" width="960" /><br />
+  <sub>macOS 26 主工作台（<code>NavigationSplitView</code> + 原生 <code>.inspector</code> + <code>GlassEffectContainer</code> 流水线条与底部多 AI 额度坞）· 刘海悬浮 HUD · iOS 26 <code>Pulse</code> 悬浮液态玻璃底栏与底部附属条 · watchOS 26 抬腕一键审批（<a href="https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/generate_ui_showcase.py">Python 绘制源码</a>）</sub>
 </p>
 
 <p align="center">
-  <img src="docs/assets/quota-codexbar-showcase.png" alt="Quorum Studio CodexBar 风格多 AI 额度菜单栏弹窗、刘海悬浮 HUD 与多厂商矩阵" width="960" /><br />
-  <sub>macOS 26 菜单栏 Liquid Glass 弹窗（Gemini <code>Pro / Flash / Flash Lite</code> 24h 分层配额与配速刻度）· 展开态刘海 HUD（Claude <code>5h / Weekly / Opus</code> + 内联审批）· <code>GET /api/v1/quotas/providers</code> 多 AI 实时额度矩阵（<a href="docs/diagrams/generate_ui_showcase.py">Python 绘制源码</a>）</sub>
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quota-codexbar-showcase.png" alt="Quorum Studio CodexBar 风格多 AI 额度菜单栏弹窗、刘海悬浮 HUD 与多厂商矩阵" width="960" /><br />
+  <sub>macOS 26 菜单栏 Liquid Glass 弹窗（Gemini <code>Pro / Flash / Flash Lite</code> 24h 分层配额与配速刻度）· 展开态刘海 HUD（Claude <code>5h / Weekly / Opus</code> + 内联审批）· <code>GET /api/v1/quotas/providers</code> 多 AI 实时额度矩阵（<a href="https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/generate_ui_showcase.py">Python 绘制源码</a>）</sub>
 </p>
 
 ---
@@ -204,13 +203,6 @@ open QuorumStudio.xcodeproj
 quorum-studio/
 ├── README.md / README.zh-CN.md          # 中英文项目首页（默认英文）
 ├── proposal.md                          # 立项提案、可行性评估与已确认决策
-├── docs/
-│   ├── architecture.md                  # 线协议、DAG 状态机、MCP 与 E2EE 同步技术详设
-│   ├── design.md                        # Apple 26 Liquid Glass HIG 与 CodexBar 额度视觉规范
-│   ├── phase-0-plan-review.md           # Phase 0 规划审查记录
-│   ├── deepseek-code-review.md          # DeepSeek Harness 独立安全与并发代码审查报告
-│   ├── diagrams/                        # LaTeX/TikZ 源码（framework.tex、six-agent-template.tex）与 Python UI 渲染器
-│   └── assets/                          # 编译后的 framework.pdf/png、自定义图标 icons/、高清界面示意图与 Banner
 ├── workflows/
 │   ├── default-six-agent.yaml           # 默认六 Agent 研发闭环模板
 │   └── research-experiment.yaml         # 科研文献检索 → GPU 实验 → 可复现报告模板
@@ -238,10 +230,10 @@ quorum-studio/
 
 | Agent | 锁定模型 | 职责与产出 |
 | :--- | :--- | :--- |
-| **Antigravity (`agy`)** | `Gemini 4 Neon (High)` | macOS 26 / iOS 26 / watchOS 26 官方 Liquid Glass 前端、`QuorumKit` 协议与状态管理、`docs/design.md`、全链路端到端测试与中英文 README |
+| **Antigravity (`agy`)** | `Gemini 4 Neon (High)` | macOS 26 / iOS 26 / watchOS 26 官方 Liquid Glass 前端、`QuorumKit` 协议与状态管理、全链路端到端测试与中英文 README |
 | **Codex** | `GPT-6.2 Sol (High)` | 后端控制平面（`core/`）、CodexBar 风格多 AI 额度后端、MCP Hub/Bridge（`mcp/`）与 Python 高清原生 UI 示意图绘制 |
-| **Claude Code** | `Opus 5.5 (Med)` | 独立深度思考与系统架构详设（`docs/architecture.md`）、线协议与内置 YAML 工作流模板 |
-| **DeepSeek Harness** | `DeepSeek-V4.1-Flash (High)` | 独立安全与并发代码审查（`docs/deepseek-code-review.md`）与 `.quorum/verify.sh` 验收脚本 |
+| **Claude Code** | `Opus 5.5 (Med)` | 独立深度思考与系统架构详设、线协议与内置 YAML 工作流模板 |
+| **DeepSeek Harness** | `DeepSeek-V4.1-Flash (High)` | 独立安全与并发代码审查与 `.quorum/verify.sh` 验收脚本 |
 
 ## 致谢与参考项目
 

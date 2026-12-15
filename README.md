@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/quorum-banner.svg" alt="Quorum Studio — Native macOS 26, iPhone & Apple Watch Multi-Agent Dev & Research Platform" width="960" />
+<img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-banner.svg" alt="Quorum Studio — Native macOS 26, iPhone & Apple Watch Multi-Agent Dev & Research Platform" width="960" />
 
 <br />
 
@@ -30,9 +30,7 @@
   <a href="#-core-capabilities">Features</a> &bull;
   <a href="#-native-apple-continuity">Continuity</a> &bull;
   <a href="#-quick-start">Quick Start</a> &bull;
-  <a href="#-repository-map">Structure</a> &bull;
-  <a href="docs/architecture.md">Arch Spec</a> &bull;
-  <a href="docs/design.md">Design Spec</a>
+  <a href="#-repository-map">Structure</a>
 </p>
 
 </div>
@@ -45,22 +43,23 @@
 
 ## 🏗️ Framework Architecture
 
-The diagram below depicts Quorum Studio's complete end-to-end architecture — typeset in LaTeX/TikZ with custom academic flat-vector icons ([`docs/diagrams/framework.tex`](docs/diagrams/framework.tex) · [`docs/assets/framework.pdf`](docs/assets/framework.pdf) · [`docs/assets/icons/`](docs/assets/icons/)).
+The diagram below depicts Quorum Studio's complete end-to-end architecture — typeset in LaTeX/TikZ with custom academic flat-vector icons ([`assets/diagrams/framework.tex`](https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/framework.tex) · [`assets/framework.pdf`](https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/framework.pdf) · [`assets/icons/`](https://github.com/orbit-nomad/quorum-studio/tree/assets/assets/icons)).
 
 <div align="center">
-  <img src="docs/assets/framework.png" alt="Quorum Studio Native Multi-Agent Dev & Research Framework (LaTeX/TikZ)" width="100%" />
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/framework.png" alt="Quorum Studio Native Multi-Agent Dev & Research Framework (LaTeX/TikZ)" width="100%" />
 </div>
 
 <details>
 <summary><strong>Recompile the LaTeX Framework &amp; Workflow Diagrams</strong></summary>
 
 ```bash
-cd docs/diagrams
+git fetch origin assets && git checkout assets
+cd assets/diagrams
 pdflatex -interaction=nonstopmode -output-directory=/tmp framework.tex
-cp /tmp/framework.pdf ../assets/framework.pdf
+cp /tmp/framework.pdf ../framework.pdf
 gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
    -dTextAlphaBits=4 -dGraphicsAlphaBits=4 \
-   -sOutputFile=../assets/framework.png ../assets/framework.pdf
+   -sOutputFile=../framework.png ../framework.pdf
 ```
 
 </details>
@@ -68,8 +67,8 @@ gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
 ### Workspace Modes & Default Six-Agent Pipeline
 
 <p align="center">
-  <img src="docs/assets/six-agent-template.png" alt="Workspace Modes and Default Six-Agent Collaboration Pipeline (LaTeX/TikZ)" width="960" /><br />
-  <sub>Typeset with LaTeX/TikZ (<a href="docs/diagrams/six-agent-template.tex">docs/diagrams/six-agent-template.tex</a>) · Defined declaratively in <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/six-agent-template.png" alt="Workspace Modes and Default Six-Agent Collaboration Pipeline (LaTeX/TikZ)" width="960" /><br />
+  <sub>Typeset with LaTeX/TikZ (<a href="https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/six-agent-template.tex">assets/diagrams/six-agent-template.tex</a>) · Defined declaratively in <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
 </p>
 
 ---
@@ -77,13 +76,13 @@ gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
 ## ✨ Liquid Glass Interface Showcase
 
 <p align="center">
-  <img src="docs/assets/ui-showcase-liquid-glass.png" alt="Quorum Studio macOS 26, iOS 26 & watchOS 26 Liquid Glass Interface Showcase" width="960" /><br />
-  <sub>macOS 26 Workbench (<code>NavigationSplitView</code> + native <code>.inspector</code> + <code>GlassEffectContainer</code> pipeline &amp; quota dock) · Floating Notch HUD · iOS 26 <code>Pulse</code> with floating Liquid Glass Tab Bar &amp; Bottom Accessory · watchOS 26 Wrist Approvals (<a href="docs/diagrams/generate_ui_showcase.py">Python source</a>)</sub>
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/ui-showcase-liquid-glass.png" alt="Quorum Studio macOS 26, iOS 26 & watchOS 26 Liquid Glass Interface Showcase" width="960" /><br />
+  <sub>macOS 26 Workbench (<code>NavigationSplitView</code> + native <code>.inspector</code> + <code>GlassEffectContainer</code> pipeline &amp; quota dock) · Floating Notch HUD · iOS 26 <code>Pulse</code> with floating Liquid Glass Tab Bar &amp; Bottom Accessory · watchOS 26 Wrist Approvals (<a href="https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/generate_ui_showcase.py">Python source</a>)</sub>
 </p>
 
 <p align="center">
-  <img src="docs/assets/quota-codexbar-showcase.png" alt="Quorum Studio CodexBar-Style Multi-AI Quota Popover, Notch HUD & Provider Matrix" width="960" /><br />
-  <sub>MenuBarExtra Liquid Glass Popover (Gemini <code>Pro / Flash / Flash Lite</code> with pace markers) · Expanded Floating Notch HUD (Claude <code>5h / Weekly / Opus</code> + inline approval) · Unified Multi-AI Provider Matrix via <code>GET /api/v1/quotas/providers</code> (<a href="docs/diagrams/generate_ui_showcase.py">Python source</a>)</sub>
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quota-codexbar-showcase.png" alt="Quorum Studio CodexBar-Style Multi-AI Quota Popover, Notch HUD & Provider Matrix" width="960" /><br />
+  <sub>MenuBarExtra Liquid Glass Popover (Gemini <code>Pro / Flash / Flash Lite</code> with pace markers) · Expanded Floating Notch HUD (Claude <code>5h / Weekly / Opus</code> + inline approval) · Unified Multi-AI Provider Matrix via <code>GET /api/v1/quotas/providers</code> (<a href="https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/generate_ui_showcase.py">Python source</a>)</sub>
 </p>
 
 ---
@@ -204,13 +203,6 @@ open QuorumStudio.xcodeproj
 quorum-studio/
 ├── README.md / README.zh-CN.md          # Bilingual documentation (English default)
 ├── proposal.md                          # Vision, feasibility assessment & confirmed decisions
-├── docs/
-│   ├── architecture.md                  # Normative wire protocol, DAG engine, MCP & E2EE sync spec
-│   ├── design.md                        # Apple 26 Liquid Glass HIG & CodexBar telemetry design spec
-│   ├── phase-0-plan-review.md           # Phase 0 architectural review record
-│   ├── deepseek-code-review.md          # Independent DeepSeek Harness security & concurrency audit
-│   ├── diagrams/                        # LaTeX/TikZ sources (framework.tex, six-agent-template.tex) & Python UI renderer
-│   └── assets/                          # Compiled framework.pdf/png, custom icons/, Retina Liquid Glass showcases & banner
 ├── workflows/
 │   ├── default-six-agent.yaml           # Customizable 6-agent software delivery template
 │   └── research-experiment.yaml         # Literature → GPU experiment → reproducible report template
@@ -238,10 +230,10 @@ quorum-studio/
 
 | Agent | Pinned Model | Role & Deliverables |
 | :--- | :--- | :--- |
-| **Antigravity (`agy`)** | `Gemini 4 Neon (High)` | Apple 26 Liquid Glass frontend (`QuorumUI` / `QuorumMac` / `iOS` / `watchOS`), `QuorumKit` models & store, `docs/design.md`, live E2E verification, aesthetic polish & bilingual READMEs |
-| **Codex** | `GPT-6.2 Sol (High)` | Backend control plane (`core/`), CodexBar-style Multi-AI Quota Engine (`core/src/gateway/providers/`), MCP Hub/Bridge (`mcp/`), and Python Retina UI showcase renderer (`docs/diagrams/generate_ui_showcase.py`) |
-| **Claude Code** | `Opus 5.5 (Med)` | Independent systems architecture (`docs/architecture.md`), wire contracts & built-in YAML workflow templates |
-| **DeepSeek Harness** | `DeepSeek-V4.1-Flash (High)` | Independent security & concurrency audit (`docs/deepseek-code-review.md`) & `.quorum/verify.sh` verification script |
+| **Antigravity (`agy`)** | `Gemini 4 Neon (High)` | Apple 26 Liquid Glass frontend (`QuorumUI` / `QuorumMac` / `iOS` / `watchOS`), `QuorumKit` models & store, live E2E verification, aesthetic polish & bilingual READMEs |
+| **Codex** | `GPT-6.2 Sol (High)` | Backend control plane (`core/`), CodexBar-style Multi-AI Quota Engine (`core/src/gateway/providers/`), MCP Hub/Bridge (`mcp/`), and Python Retina UI showcase renderer |
+| **Claude Code** | `Opus 5.5 (Med)` | Independent systems architecture, wire contracts & built-in YAML workflow templates |
+| **DeepSeek Harness** | `DeepSeek-V4.1-Flash (High)` | Independent security & concurrency audit & `.quorum/verify.sh` verification script |
 
 ## Inspiration & Credits
 
