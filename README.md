@@ -43,32 +43,15 @@
 
 ## 🏗️ Framework Architecture
 
-The diagram below depicts Quorum Studio's complete end-to-end architecture — typeset in LaTeX/TikZ with custom academic flat-vector icons ([`assets/diagrams/framework.tex`](https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/framework.tex) · [`assets/framework.pdf`](https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/framework.pdf) · [`assets/icons/`](https://github.com/orbit-nomad/quorum-studio/tree/assets/assets/icons)).
-
 <div align="center">
-  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/framework.png" alt="Quorum Studio Native Multi-Agent Dev & Research Framework (LaTeX/TikZ)" width="100%" />
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/framework.png" alt="Quorum Studio Native Multi-Agent Dev & Research Framework" width="100%" />
 </div>
-
-<details>
-<summary><strong>Recompile the LaTeX Framework &amp; Workflow Diagrams</strong></summary>
-
-```bash
-git fetch origin assets && git checkout assets
-cd assets/diagrams
-pdflatex -interaction=nonstopmode -output-directory=/tmp framework.tex
-cp /tmp/framework.pdf ../framework.pdf
-gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
-   -dTextAlphaBits=4 -dGraphicsAlphaBits=4 \
-   -sOutputFile=../framework.png ../framework.pdf
-```
-
-</details>
 
 ### Workspace Modes & Default Six-Agent Pipeline
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/six-agent-template.png" alt="Workspace Modes and Default Six-Agent Collaboration Pipeline (LaTeX/TikZ)" width="960" /><br />
-  <sub>Typeset with LaTeX/TikZ (<a href="https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/six-agent-template.tex">assets/diagrams/six-agent-template.tex</a>) · Defined declaratively in <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/six-agent-template.png" alt="Workspace Modes and Default Six-Agent Collaboration Pipeline" width="960" /><br />
+  <sub>Defined declaratively in <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
 </p>
 
 ---
@@ -154,7 +137,7 @@ gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
 ### Prerequisites
 - **macOS 26+** with **Swift 6.2+** (Command Line Tools or Xcode 26+)
 - **Node.js 24+** (`node -v` ≥ `24.0.0`) & **Git 2.38+**
-- Optional: `uv` (for Python UI showcase regeneration), `gh`, `tailscale`, `codex`, `claude`, `gemini`, `agy`, `dsh`, `xcodegen`, `pdflatex` / `xelatex`
+- Optional: `gh`, `tailscale`, `codex`, `claude`, `gemini`, `agy`, `dsh`, `xcodegen`
 
 ### 1. Clone, Install & Run Full Verification Suite
 ```bash

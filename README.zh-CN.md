@@ -43,32 +43,15 @@
 
 ## 🏗️ 系统框架架构
 
-下图展示了 Quorum Studio 端到端系统框架——使用 LaTeX/TikZ 结合定制矢量风格图标排版绘制（[`assets/diagrams/framework.tex`](https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/framework.tex) · [`assets/framework.pdf`](https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/framework.pdf) · [`assets/icons/`](https://github.com/orbit-nomad/quorum-studio/tree/assets/assets/icons)）。
-
 <div align="center">
-  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/framework.png" alt="Quorum Studio 系统框架架构图（LaTeX/TikZ 绘制）" width="100%" />
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/framework.png" alt="Quorum Studio 系统框架架构图" width="100%" />
 </div>
-
-<details>
-<summary><strong>重新编译 LaTeX 系统框架图</strong></summary>
-
-```bash
-git fetch origin assets && git checkout assets
-cd assets/diagrams
-pdflatex -interaction=nonstopmode -output-directory=/tmp framework.tex
-cp /tmp/framework.pdf ../framework.pdf
-gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
-   -dTextAlphaBits=4 -dGraphicsAlphaBits=4 \
-   -sOutputFile=../framework.png ../framework.pdf
-```
-
-</details>
 
 ### 工作区调度模式与默认六 Agent 协作模板
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/six-agent-template.png" alt="Quorum Studio 工作区模式与默认六 Agent 流水线（LaTeX/TikZ 绘制）" width="960" /><br />
-  <sub>由 LaTeX/TikZ 矢量排版绘制（源码：<a href="https://github.com/orbit-nomad/quorum-studio/blob/assets/assets/diagrams/six-agent-template.tex">assets/diagrams/six-agent-template.tex</a>）· 声明式模板见 <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/six-agent-template.png" alt="Quorum Studio 工作区模式与默认六 Agent 流水线" width="960" /><br />
+  <sub>声明式模板见 <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
 </p>
 
 ---
@@ -154,7 +137,7 @@ gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
 ### 环境要求
 - **macOS 26+** 与 **Swift 6.2+**（Command Line Tools 或 Xcode 26+）
 - **Node.js 24+**（`node -v` ≥ `24.0.0`）与 **Git 2.38+**
-- 可选工具：`uv`、`gh`、`tailscale`、`codex`、`claude`、`gemini`、`agy`、`dsh`、`xcodegen`、`pdflatex` / `xelatex`
+- 可选工具：`gh`、`tailscale`、`codex`、`claude`、`gemini`、`agy`、`dsh`、`xcodegen`
 
 ### 1. 克隆仓库并运行全栈验证套件
 ```bash
