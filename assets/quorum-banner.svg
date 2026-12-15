@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Quorum Studio">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0F17"/>
+      <stop offset="55%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0E1420"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="22%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="320" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#glow)"/>
+  <rect x="1" y="1" width="1198" height="318" rx="23" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1.5"/>
+
+  <!-- Geometric Orbital Quorum Emblem -->
+  <g transform="translate(170, 160)">
+    <circle r="76" fill="none" stroke="url(#ring)" stroke-width="2.5" stroke-opacity="0.75"/>
+    <circle r="48" fill="none" stroke="#94A3B8" stroke-width="1.2" stroke-opacity="0.28" stroke-dasharray="4 6"/>
+    <line x1="-66" y1="-38" x2="66" y2="-38" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.2"/>
+    <line x1="-66" y1="-38" x2="0" y2="76" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.2"/>
+    <line x1="66" y1="-38" x2="0" y2="76" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.2"/>
+    <line x1="-66" y1="38" x2="66" y2="38" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.2"/>
+    <!-- 6 Agent Nodes on Orbit -->
+    <circle cx="-66" cy="-38" r="8" fill="#38BDF8"/>
+    <circle cx="66" cy="-38" r="8" fill="#F97316"/>
+    <circle cx="76" cy="0" r="7.5" fill="#10B981"/>
+    <circle cx="0" cy="76" r="8.5" fill="#A78BFA"/>
+    <circle cx="-76" cy="0" r="7.5" fill="#60A5FA"/>
+    <circle cx="0" cy="-76" r="8" fill="#F43F5E"/>
+    <!-- Center Core -->
+    <circle r="15" fill="#0E1116" stroke="url(#ring)" stroke-width="2.5"/>
+    <circle r="5" fill="#F1F5F9"/>
+  </g>
+
+  <!-- Typography -->
+  <g transform="translate(300, 118)">
+    <text x="0" y="0" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif" font-size="56" font-weight="700" letter-spacing="-1.4">Quorum Studio</text>
+    <text x="2" y="42" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif" font-size="21" font-weight="400">Native macOS, iPhone &amp; Apple Watch Multi-Agent Dev &amp; Research Platform</text>
+
+    <!-- Feature Pills -->
+    <g transform="translate(0, 74)" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="13" font-weight="600">
+      <rect x="0" y="0" width="132" height="32" rx="16" fill="#1E293B" stroke="#38BDF8" stroke-opacity="0.4"/>
+      <text x="66" y="21" fill="#E2E8F0" text-anchor="middle">DAG Orchestrator</text>
+
+      <rect x="146" y="0" width="144" height="32" rx="16" fill="#1E293B" stroke="#A78BFA" stroke-opacity="0.4"/>
+      <text x="218" y="21" fill="#E2E8F0" text-anchor="middle">MCP Hub &amp; Bridge</text>
+
+      <rect x="304" y="0" width="146" height="32" rx="16" fill="#1E293B" stroke="#22C55E" stroke-opacity="0.4"/>
+      <text x="377" y="21" fill="#E2E8F0" text-anchor="middle">Live Quota HUD</text>
+
+      <rect x="464" y="0" width="164" height="32" rx="16" fill="#1E293B" stroke="#F59E0B" stroke-opacity="0.4"/>
+      <text x="546" y="21" fill="#E2E8F0" text-anchor="middle">Tailscale &amp; E2EE Relay</text>
+    </g>
+  </g>
+</svg>

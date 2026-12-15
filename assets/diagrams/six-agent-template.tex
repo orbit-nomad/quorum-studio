@@ -1,0 +1,242 @@
+\documentclass[border=14pt]{standalone}
+\usepackage{fontspec}
+\setsansfont{Helvetica Neue}
+\setmonofont{Menlo}
+\renewcommand{\familydefault}{\sfdefault}
+
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shadows.blur,calc}
+\usepackage{xcolor}
+
+% ── Palette ──
+\definecolor{canvasBg}{HTML}{F8FAFC}
+\definecolor{navyDark}{HTML}{0F172A}
+\definecolor{slateInk}{HTML}{1E293B}
+\definecolor{slateMuted}{HTML}{475569}
+\definecolor{slateLine}{HTML}{CBD5E1}
+\definecolor{cardBg}{HTML}{FFFFFF}
+
+\definecolor{geminiBd}{HTML}{0284C7}
+\definecolor{geminiBg}{HTML}{F0F9FF}
+\definecolor{claudeBd}{HTML}{EA580C}
+\definecolor{claudeBg}{HTML}{FFF7ED}
+\definecolor{gptBd}{HTML}{059669}
+\definecolor{gptBg}{HTML}{ECFDF5}
+\definecolor{codexBd}{HTML}{7C3AED}
+\definecolor{codexBg}{HTML}{F5F3FF}
+\definecolor{dsBd}{HTML}{2563EB}
+\definecolor{dsBg}{HTML}{EFF6FF}
+\definecolor{agyBd}{HTML}{E11D48}
+\definecolor{agyBg}{HTML}{FFF1F2}
+\definecolor{amberBd}{HTML}{D97706}
+\definecolor{amberBg}{HTML}{FFFBEB}
+\definecolor{softSlate}{HTML}{F1F5F9}
+
+\begin{document}
+\begin{tikzpicture}[
+  font=\sffamily,
+  every node/.style={inner sep=0pt},
+  panel/.style={
+    rectangle, rounded corners=10pt, draw=slateLine, line width=0.9pt,
+    fill=cardBg,
+    blur shadow={shadow blur steps=5, shadow xshift=0pt, shadow yshift=-1.4pt, shadow opacity=0.07}
+  },
+  agnode/.style 2 args={
+    rectangle, rounded corners=7pt, draw=#1, line width=1.05pt,
+    fill=#2, align=center, inner sep=7pt,
+    blur shadow={shadow blur steps=4, shadow xshift=0pt, shadow yshift=-1pt, shadow opacity=0.06}
+  },
+  subbox/.style={
+    rectangle, rounded corners=7pt, draw=slateLine, line width=0.8pt,
+    fill=softSlate, align=center, inner sep=6pt
+  },
+  flow/.style={-{Stealth[length=2.2mm,width=1.6mm]}, draw=slateMuted, line width=1.05pt, rounded corners=4pt},
+  passflow/.style={-{Stealth[length=2.2mm,width=1.6mm]}, draw=gptBd, line width=1.15pt, rounded corners=4pt},
+  failflow/.style={-{Stealth[length=2.1mm,width=1.5mm]}, draw=agyBd, line width=1.05pt, densely dashed, rounded corners=4pt},
+  badge/.style={rectangle, rounded corners=3.5pt, fill=navyDark, text=white, font=\scriptsize\bfseries, inner xsep=5.5pt, inner ysep=2.5pt},
+  edgelabel/.style={font=\scriptsize\bfseries, fill=cardBg, inner sep=2pt}
+]
+
+% ── Outer Canvas ──
+\fill[canvasBg, rounded corners=14pt] (-12.0,-10.55) rectangle (12.0,6.25);
+\draw[slateLine, line width=0.85pt, rounded corners=14pt] (-12.0,-10.55) rectangle (12.0,6.25);
+
+% ── Title Banner ──
+\fill[navyDark, rounded corners=10pt] (-11.7,4.95) rectangle (11.7,5.98);
+\node[anchor=west, text=white, font=\Large\bfseries] at (-11.25,5.58) {Quorum Studio \textcolor{geminiBd}{\textbar} Workspace Modes \& Default Six-Agent Pipeline};
+\node[anchor=west, text=slateLine, font=\footnotesize] at (-11.25,5.18) {Customizable DAG Template (\texttt{workflows/default-six-agent.yaml}) \;\textbullet\; Every Node Replaceable, Reorderable, or Deletable with Auto-Rewire};
+
+% ═══════════════════════════════════════════════════════════════
+% LEFT PANEL: 01 WORKSPACE MODES
+% ═══════════════════════════════════════════════════════════════
+\draw[panel] (-11.65,-8.80) rectangle (-3.15,4.60);
+\node[badge, anchor=west] at (-11.30,4.20) {01};
+\node[anchor=west, font=\small\bfseries, text=navyDark] at (-10.58,4.20) {Task Modes \& Workspace Scheduling};
+
+% Mode A: Single Agent
+\draw[rounded corners=8pt, draw=geminiBd!55, fill=geminiBg!45, line width=0.85pt] (-11.30,1.85) rectangle (-3.50,3.68);
+\node[anchor=west, font=\footnotesize\bfseries, text=geminiBd] at (-11.02,3.36) {Mode A \textbullet{} Single-Agent Chat};
+\node[anchor=east, font=\scriptsize\ttfamily, text=slateMuted] at (-3.78,3.36) {single};
+
+\node[subbox, fill=cardBg, minimum width=1.65cm, minimum height=0.72cm] (ma_u) at (-10.12,2.56) {\scriptsize\bfseries User};
+\node[agnode={geminiBd}{cardBg}, minimum width=2.20cm, minimum height=0.72cm] (ma_a) at (-7.40,2.56) {\scriptsize\bfseries Any Agent};
+\node[subbox, fill=cardBg, minimum width=2.15cm, minimum height=0.72cm] (ma_w) at (-4.70,2.56) {\scriptsize Workspace\\[-1pt]\tiny none / read / write};
+\draw[flow] (ma_u) -- (ma_a);
+\draw[flow] (ma_a) -- (ma_w);
+\node[font=\tiny\color{slateMuted}] at (-7.40,2.04) {General chat, paper reading, targeted coding, or research Q\&A};
+
+% Mode B: Serial Shared
+\draw[rounded corners=8pt, draw=gptBd!55, fill=gptBg!45, line width=0.85pt] (-11.30,-1.45) rectangle (-3.50,1.45);
+\node[anchor=west, font=\footnotesize\bfseries, text=gptBd] at (-11.02,1.12) {Mode B \textbullet{} Same Task · Serial};
+\node[anchor=east, font=\scriptsize\ttfamily, text=slateMuted] at (-3.78,1.12) {serial\_shared};
+
+\node[agnode={geminiBd}{cardBg}, minimum width=1.95cm, minimum height=0.64cm] (mb_1) at (-10.02,0.36) {\scriptsize\bfseries Agent A};
+\node[agnode={codexBd}{cardBg}, minimum width=1.95cm, minimum height=0.64cm] (mb_2) at (-7.40,0.36) {\scriptsize\bfseries Agent B};
+\node[agnode={agyBd}{cardBg}, minimum width=1.95cm, minimum height=0.64cm] (mb_3) at (-4.78,0.36) {\scriptsize\bfseries Agent C};
+\draw[flow] (mb_1) -- (mb_2);
+\draw[flow] (mb_2) -- (mb_3);
+
+\node[agnode={gptBd}{cardBg}, text width=6.95cm, minimum height=0.66cm] (mb_ws) at (-7.40,-0.62) {
+  {\scriptsize\bfseries Shared Workspace 01} \;\;{\tiny\color{slateMuted} Same Repo / FIFO Write Lock / Checkpoints}
+};
+\draw[slateMuted, densely dashed, line width=0.75pt] (mb_1.south) -- (mb_1.south |- mb_ws.north);
+\draw[slateMuted, densely dashed, line width=0.75pt] (mb_2.south) -- (mb_2.south |- mb_ws.north);
+\draw[slateMuted, densely dashed, line width=0.75pt] (mb_3.south) -- (mb_3.south |- mb_ws.north);
+\node[font=\tiny\color{slateMuted}] at (-7.40,-1.22) {Read-only planners run in parallel; writers hand off strictly serially};
+
+% Mode C: Parallel Worktrees
+\draw[rounded corners=8pt, draw=amberBd!60, fill=amberBg!45, line width=0.85pt] (-11.30,-7.45) rectangle (-3.50,-1.85);
+\node[anchor=west, font=\footnotesize\bfseries, text=amberBd] at (-11.02,-2.18) {Mode C \textbullet{} Parallel Coding};
+\node[anchor=east, font=\scriptsize\ttfamily, text=slateMuted] at (-3.78,-2.18) {parallel\_worktree};
+
+\node[agnode={codexBd}{cardBg}, minimum width=2.12cm, minimum height=0.78cm] (mc_1) at (-9.98,-3.12) {\scriptsize\bfseries Codex\\[-1pt]\tiny Frontend};
+\node[agnode={claudeBd}{cardBg}, minimum width=2.12cm, minimum height=0.78cm] (mc_2) at (-7.40,-3.12) {\scriptsize\bfseries Claude\\[-1pt]\tiny Backend};
+\node[agnode={dsBd}{cardBg}, minimum width=2.12cm, minimum height=0.78cm] (mc_3) at (-4.82,-3.12) {\scriptsize\bfseries DeepSeek\\[-1pt]\tiny Research};
+
+\node[subbox, fill=cardBg, draw=amberBd!65, minimum width=2.12cm, minimum height=1.22cm] (mw_1) at (-9.98,-4.82) {\scriptsize\bfseries Worktree 01\\[-1pt]\tiny\ttfamily feat/ui\\[-1pt]\tiny Isolated PTY};
+\node[subbox, fill=cardBg, draw=amberBd!65, minimum width=2.12cm, minimum height=1.22cm] (mw_2) at (-7.40,-4.82) {\scriptsize\bfseries Worktree 02\\[-1pt]\tiny\ttfamily feat/api\\[-1pt]\tiny Isolated PTY};
+\node[subbox, fill=cardBg, draw=amberBd!65, minimum width=2.12cm, minimum height=1.22cm] (mw_3) at (-4.82,-4.82) {\scriptsize\bfseries Worktree 03\\[-1pt]\tiny\ttfamily feat/algo\\[-1pt]\tiny Isolated PTY};
+
+\draw[flow] (mc_1) -- (mw_1);
+\draw[flow] (mc_2) -- (mw_2);
+\draw[flow] (mc_3) -- (mw_3);
+
+\node[subbox, fill=cardBg, draw=amberBd!70, text width=6.95cm, minimum height=0.72cm] (mc_merge) at (-7.40,-6.52) {
+  {\scriptsize\bfseries Independent Delivery}\\[1pt]
+  {\tiny\color{slateMuted} Git Merge / Squash / Rebase or \texttt{gh pr create}}
+};
+\draw[slateMuted, densely dashed, line width=0.75pt] (mw_1.south) -- (mw_1.south |- mc_merge.north);
+\draw[slateMuted, densely dashed, line width=0.75pt] (mw_2.south) -- (mw_2.south |- mc_merge.north);
+\draw[slateMuted, densely dashed, line width=0.75pt] (mw_3.south) -- (mw_3.south |- mc_merge.north);
+
+\node[font=\tiny\color{slateMuted}, align=center] at (-7.40,-8.15) {Same repo uses \texttt{git worktree}; cross-repo uses isolated checkouts.\\Each lane has its own lock, terminal, branch, and pause/resume controls.};
+
+% ═══════════════════════════════════════════════════════════════
+% RIGHT PANEL: 02 DEFAULT SIX-AGENT COLLABORATION TEMPLATE
+% ═══════════════════════════════════════════════════════════════
+\draw[panel] (-2.65,-8.80) rectangle (11.65,4.60);
+\node[badge, anchor=west] at (-2.30,4.20) {02};
+\node[anchor=west, font=\small\bfseries, text=navyDark] at (-1.58,4.20) {Default Six-Agent Collaboration Template};
+\node[anchor=east, font=\scriptsize\color{slateMuted}] at (11.30,4.20) {Deletable \textbullet{} Replaceable \textbullet{} Reorderable};
+
+% Step 1: Parallel Planners
+\node[agnode={geminiBd}{geminiBg}, text width=6.15cm, minimum height=1.00cm] (p_gem) at (0.95, 3.12) {
+  {\bfseries\small\color{geminiBd} Gemini} \;{\tiny\color{slateMuted} (Read-Only Snapshot)}\\[2pt]
+  {\scriptsize\color{slateInk} Independent Thinking \& Planning \textbullet{} \textbf{Plan A}}
+};
+\node[agnode={claudeBd}{claudeBg}, text width=6.15cm, minimum height=1.00cm] (p_cla) at (8.05, 3.12) {
+  {\bfseries\small\color{claudeBd} Claude Code} \;{\tiny\color{slateMuted} (Read-Only Snapshot)}\\[2pt]
+  {\scriptsize\color{slateInk} Independent Thinking \& Planning \textbullet{} \textbf{Plan B}}
+};
+
+% Step 2: Cross-Debate
+\node[subbox, fill=softSlate, draw=slateLine, text width=13.25cm, minimum height=0.78cm] (debate) at (4.50, 1.78) {
+  {\footnotesize\bfseries\color{navyDark} Cross-Debate \& Plan Revision}\\[1.5pt]
+  {\scriptsize\color{slateMuted} Critique competing plan $\rightarrow$ emit consensus, disagreements \& revised \texttt{PlanSet}}
+};
+
+% Step 3: GPT Chat Review
+\node[agnode={gptBd}{gptBg}, text width=13.25cm, minimum height=0.80cm] (gpt_rev) at (4.50, 0.50) {
+  {\bfseries\small\color{gptBd} ChatGPT (GPT Chat)} \quad {\scriptsize\color{slateInk} Plan Review \textbullet{} Arbitration \textbullet{} Approved Spec (\texttt{ReviewVerdict})}
+};
+
+% Step 4: Loop 1 — Codex <-> DeepSeek
+\draw[rounded corners=8pt, draw=codexBd!65, fill=codexBg!35, line width=0.95pt] (-2.28,-2.85) rectangle (11.28,-0.45);
+\node[anchor=west, font=\scriptsize\bfseries, text=codexBd] at (-2.00,-0.78) {Loop 1 \textbullet{} Code \& Review (\texttt{maker\_checker}, max 3)};
+\node[anchor=east, font=\tiny\color{slateMuted}] at (11.02,-0.78) {Shared Workspace \textbullet{} Serial Write Lock};
+
+\node[agnode={codexBd}{cardBg}, text width=4.85cm, minimum height=1.22cm] (codex) at (0.48, -1.92) {
+  {\bfseries\small\color{codexBd} Codex} \;{\tiny\color{slateMuted} (MCP Write)}\\[2.5pt]
+  {\scriptsize\color{slateInk} Primary Code Implementation}\\
+  {\scriptsize\color{slateMuted} Patch Fix \& \texttt{.quorum/verify.sh}}
+};
+
+\node[agnode={dsBd}{cardBg}, text width=4.85cm, minimum height=1.22cm] (ds) at (8.52, -1.92) {
+  {\bfseries\small\color{dsBd} DeepSeek Harness} \;{\tiny\color{slateMuted} (Read)}\\[2.5pt]
+  {\scriptsize\color{slateInk} Auxiliary Coding \& Code Review}\\
+  {\scriptsize\color{slateMuted} Security, Concurrency \& Spec Audit}
+};
+
+% Step 5: Loop 2 — Antigravity Autonomous Test & Polish
+\draw[rounded corners=8pt, draw=agyBd!65, fill=agyBg!35, line width=0.95pt] (-2.28,-6.35) rectangle (11.28,-3.85);
+\node[anchor=west, font=\scriptsize\bfseries, text=agyBd] at (-2.00,-4.18) {Loop 2 \textbullet{} Antigravity Test \& Aesthetic Polish (\texttt{self\_refine}, max 3)};
+\node[anchor=east, font=\tiny\color{slateMuted}] at (11.02,-4.18) {Autonomous Write \& Re-Test};
+
+\node[agnode={agyBd}{cardBg}, text width=4.85cm, minimum height=1.22cm] (agy_test) at (0.48, -5.36) {
+  {\bfseries\small\color{agyBd} Run Tests \& Multi-Axis Eval}\\[2.5pt]
+  {\scriptsize\color{slateInk} Functional \textbullet{} Aesthetics \textbullet{} UX}\\
+  {\scriptsize\color{slateMuted} Scores $\ge 8/10$ \& All Checks Pass}
+};
+
+\node[agnode={agyBd}{cardBg}, text width=4.85cm, minimum height=1.22cm] (agy_fix) at (8.52, -5.36) {
+  {\bfseries\small\color{agyBd} Autonomous Fix \& Polish}\\[2.5pt]
+  {\scriptsize\color{slateInk} Repair Test Failures, Layout \& Motion}\\
+  {\scriptsize\color{slateMuted} Commit Checkpoint \& Re-Verify}
+};
+
+% Step 6: ChatGPT Final Acceptance
+\node[agnode={gptBd}{gptBg}, text width=13.25cm, minimum height=0.88cm] (final) at (4.50, -7.85) {
+  {\bfseries\small\color{gptBd} ChatGPT \textbullet{} Final Acceptance}\\[1.5pt]
+  {\scriptsize\color{slateInk} Aggregates Verified Code, Test \& Aesthetic Report, and Reproducible Deliverables}
+};
+
+% ── Arrows in Right Panel (Cleanly Routed, Zero Text Crossings) ──
+\draw[flow] (p_gem.south) -- (p_gem.south |- debate.north);
+\draw[flow] (p_cla.south) -- (p_cla.south |- debate.north);
+\draw[flow] (debate.south) -- (gpt_rev.north);
+\draw[flow] (gpt_rev.south) -- (4.50, -0.45);
+
+% Codex <-> DeepSeek loop
+\draw[flow] ([yshift=8pt]codex.east) -- ([yshift=8pt]ds.west) node[edgelabel, midway, above=2pt, text=slateInk] {Diff + Checkpoint};
+\draw[failflow] ([yshift=-8pt]ds.west) -- ([yshift=-8pt]codex.east) node[edgelabel, midway, below=2pt, text=agyBd] {Issues Returned};
+
+% DeepSeek Approve -> Antigravity Loop
+\draw[passflow] (ds.south) -- ++(0,-0.80) -| (4.50, -3.85) node[edgelabel, pos=0.25, text=gptBd] {Review Approved};
+
+% Antigravity Self-Loop
+\draw[failflow] ([yshift=8pt]agy_test.east) -- ([yshift=8pt]agy_fix.west) node[edgelabel, midway, above=2pt, text=agyBd] {Failed / Score $<$ 8};
+\draw[flow] ([yshift=-8pt]agy_fix.west) -- ([yshift=-8pt]agy_test.east) node[edgelabel, midway, below=2pt, text=slateInk] {Re-Test};
+
+% Antigravity Pass -> Final Acceptance
+\draw[passflow] (agy_test.south) -- ++(0,-0.46) -| (final.north) node[edgelabel, pos=0.25, text=gptBd] {Tests \& Aesthetic Gate Passed};
+
+% Mode B connects to Right Panel
+\draw[passflow] (-3.15, 0.25) -- (-2.65, 0.25);
+
+% ── Clean Two-Row Footer Legend (Zero Overlap) ──
+\draw[flow] (-11.2,-9.35) -- (-10.0,-9.35);
+\node[anchor=west, font=\scriptsize\color{slateMuted}] at (-9.85,-9.35) {Execution Flow};
+
+\draw[passflow] (-5.5,-9.35) -- (-4.3,-9.35);
+\node[anchor=west, font=\scriptsize\color{slateMuted}] at (-4.15,-9.35) {Verified Handoff / Gate Pass};
+
+\draw[failflow] (2.4,-9.35) -- (3.6,-9.35);
+\node[anchor=west, font=\scriptsize\color{slateMuted}] at (3.75,-9.35) {Bounded Failure / Repair Feedback};
+
+\fill[navyDark, rounded corners=6pt] (-11.65,-10.28) rectangle (11.65,-9.72);
+\node[text=white, font=\scriptsize] at (0,-10.00) {
+  \textbf{Hard Quota Guardrail:} If any pinned agent hits 100\% usage, Quorum creates a Git checkpoint and pauses the entire workflow cleanly with zero silent model downgrades.
+};
+
+\end{tikzpicture}
+\end{document}

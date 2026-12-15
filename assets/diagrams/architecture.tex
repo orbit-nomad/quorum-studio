@@ -1,0 +1,213 @@
+\documentclass[border=14pt]{standalone}
+\usepackage{fontspec}
+\setsansfont{Helvetica Neue}
+\setmonofont{Menlo}
+\renewcommand{\familydefault}{\sfdefault}
+
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shadows.blur,shapes.geometric,calc}
+\usepackage{xcolor}
+
+% ── Palette (Precision Research Observatory · Editorial Light Canvas) ──
+\definecolor{canvasBg}{HTML}{F8FAFC}
+\definecolor{navyDark}{HTML}{0F172A}
+\definecolor{slateInk}{HTML}{1E293B}
+\definecolor{slateMuted}{HTML}{475569}
+\definecolor{slateLine}{HTML}{CBD5E1}
+\definecolor{cardBg}{HTML}{FFFFFF}
+\definecolor{softBlueBg}{HTML}{EFF6FF}
+\definecolor{softBlueBd}{HTML}{3B82F6}
+\definecolor{softVioletBg}{HTML}{F5F3FF}
+\definecolor{softVioletBd}{HTML}{7C3AED}
+\definecolor{softEmeraldBg}{HTML}{ECFDF5}
+\definecolor{softEmeraldBd}{HTML}{059669}
+\definecolor{softAmberBg}{HTML}{FFFBEB}
+\definecolor{softAmberBd}{HTML}{D97706}
+\definecolor{softRoseBg}{HTML}{FFF1F2}
+\definecolor{softRoseBd}{HTML}{E11D48}
+\definecolor{softCyanBg}{HTML}{F0F9FF}
+\definecolor{softCyanBd}{HTML}{0284C7}
+\definecolor{softSlateBg}{HTML}{F1F5F9}
+
+\begin{document}
+\begin{tikzpicture}[
+  font=\sffamily,
+  every node/.style={inner sep=0pt},
+  card/.style={
+    rectangle, rounded corners=8pt, draw=#1, line width=1.0pt,
+    fill=cardBg, align=center, inner sep=8pt,
+    blur shadow={shadow blur steps=6, shadow xshift=0pt, shadow yshift=-1.5pt, shadow opacity=0.08}
+  },
+  tintcard/.style 2 args={
+    rectangle, rounded corners=8pt, draw=#1, line width=0.95pt,
+    fill=#2, align=center, inner sep=8pt
+  },
+  darkbar/.style={
+    rectangle, rounded corners=8pt, fill=navyDark, text=white,
+    align=center, inner sep=9pt,
+    blur shadow={shadow blur steps=6, shadow xshift=0pt, shadow yshift=-2pt, shadow opacity=0.14}
+  },
+  flow/.style={-{Stealth[length=2.3mm,width=1.7mm]}, draw=slateMuted, line width=1.05pt, rounded corners=5pt},
+  biflow/.style={{Stealth[length=2.1mm,width=1.5mm]}-{Stealth[length=2.1mm,width=1.5mm]}, draw=softBlueBd, line width=1.05pt, rounded corners=5pt},
+  dashflow/.style={{Stealth[length=2.0mm,width=1.4mm]}-{Stealth[length=2.0mm,width=1.4mm]}, draw=softEmeraldBd, line width=1.0pt, densely dashed, rounded corners=5pt},
+  tag/.style={font=\scriptsize\bfseries, fill=canvasBg, inner sep=2.5pt, text=slateMuted}
+]
+
+% ── Outer Canvas Frame ──
+\fill[canvasBg, rounded corners=14pt] (-11.6,-10.95) rectangle (11.6,6.15);
+\draw[slateLine, line width=0.85pt, rounded corners=14pt] (-11.6,-10.95) rectangle (11.6,6.15);
+
+% ── Title Header Banner ──
+\fill[navyDark, rounded corners=10pt] (-11.3,4.85) rectangle (11.3,5.90);
+\node[anchor=west, text=white, font=\Large\bfseries] at (-10.85,5.48) {Quorum Studio \textcolor{softBlueBd}{\textbar} System Architecture};
+\node[anchor=west, text=slateLine, font=\footnotesize] at (-10.85,5.08) {Native macOS, iPhone \& watchOS Apps \;\textbullet\; Deterministic DAG Control Plane \;\textbullet\; MCP Hub \& Bridge \;\textbullet\; Private E2EE Sync};
+\node[anchor=east, text=softCyanBg, font=\scriptsize\ttfamily] at (10.85,5.38) {WIRE v1 \;\textbullet\; SWIFT 6 + NODE 24};
+
+% ═══════════════════════════════════════════════════════════════
+% LAYER 1: NATIVE APPLE CLIENTS
+% ═══════════════════════════════════════════════════════════════
+\node[font=\scriptsize\color{slateMuted}] at (0, 4.42) {\textbf{NATIVE APPLE CLIENTS} \;---\; Shared \texttt{QuorumKit} (Wire DTOs, REST/WS Client, TLS Pinning, Keychain) \& \texttt{QuorumUI} Design System};
+
+\node[card=softBlueBd, text width=6.0cm, minimum height=1.36cm] (mac) at (-7.45, 3.30) {
+  {\bfseries\small\color{navyDark} macOS App (\texttt{QuorumMac})}\\[3pt]
+  {\scriptsize\color{slateMuted} 3-Column Workbench \textbullet{} Visual DAG Editor}\\
+  {\scriptsize\color{slateMuted} AppKit Floating Notch \& Edge Quota HUD}
+};
+
+\node[card=softCyanBd, text width=5.6cm, minimum height=1.36cm] (ios) at (0.0, 3.30) {
+  {\bfseries\small\color{navyDark} iPhone App (\texttt{QuorumPhone})}\\[3pt]
+  {\scriptsize\color{slateMuted} Pulse Overview \textbullet{} Sessions \& Inline Diff}\\
+  {\scriptsize\color{slateMuted} Dynamic Island Live Activities \textbullet{} Haptics}
+};
+
+\node[card=softVioletBd, text width=5.8cm, minimum height=1.36cm] (watch) at (7.45, 3.30) {
+  {\bfseries\small\color{navyDark} watchOS App (\texttt{QuorumWatch})}\\[3pt]
+  {\scriptsize\color{slateMuted} Approvals-First Allow / Deny \textbullet{} Voice Steer}\\
+  {\scriptsize\color{slateMuted} Live Quota Glance Grid \textbullet{} Complications}
+};
+
+% ═══════════════════════════════════════════════════════════════
+% LAYER 2: QUORUMD CONTROL PLANE
+% ═══════════════════════════════════════════════════════════════
+\node[darkbar, minimum width=22.0cm, minimum height=0.88cm] (controlbar) at (0, 1.05) {
+  {\bfseries\normalsize Quorum Control Plane (\texttt{quorumd} Daemon)} \quad
+  {\scriptsize\color{slateLine} Single State Owner \;\textbullet\; Loopback \texttt{:47200} \;\textbullet\; Pinned TLS Remote \texttt{:47201} \;\textbullet\; Transactional SQLite Outbox}
+};
+
+\node[tintcard={softBlueBd}{softBlueBg}, text width=4.8cm, minimum height=1.95cm] (orch) at (-8.32, -0.95) {
+  {\bfseries\footnotesize\color{navyDark} DAG Orchestrator \& Loops}\\[4pt]
+  {\scriptsize\color{slateInk} Single / Serial / Worktree}\\
+  {\scriptsize\color{slateInk} Node Deletion \& Auto-Rewire}\\
+  {\scriptsize\color{slateInk} Maker-Checker \& Self-Refine}\\
+  {\scriptsize\color{slateMuted} Stagnation \& Iteration Caps}
+};
+
+\node[tintcard={softVioletBd}{softVioletBg}, text width=4.8cm, minimum height=1.95cm] (ws) at (-2.78, -0.95) {
+  {\bfseries\footnotesize\color{navyDark} Workspace \& Git Engine}\\[4pt]
+  {\scriptsize\color{slateInk} FIFO Exclusive Write Lock}\\
+  {\scriptsize\color{slateInk} Multi-Lane \texttt{git worktree} Pool}\\
+  {\scriptsize\color{slateInk} \texttt{refs/quorum/*} Checkpoints}\\
+  {\scriptsize\color{slateMuted} Protected Paths \& PTY Streams}
+};
+
+\node[tintcard={softAmberBd}{softAmberBg}, text width=4.8cm, minimum height=1.95cm] (gw) at (2.78, -0.95) {
+  {\bfseries\footnotesize\color{navyDark} Account \& 3-Layer Quota}\\[4pt]
+  {\scriptsize\color{slateInk} Official CLI / API / Relays}\\
+  {\scriptsize\color{slateInk} macOS Keychain Secret Store}\\
+  {\scriptsize\color{slateInk} Exact-Model Failover Pool}\\
+  {\scriptsize\color{slateMuted} Hard Quota Pause Guardrail}
+};
+
+\node[tintcard={softEmeraldBd}{softEmeraldBg}, text width=4.8cm, minimum height=1.95cm] (sync) at (8.32, -0.95) {
+  {\bfseries\footnotesize\color{navyDark} Private Cross-Device Sync}\\[4pt]
+  {\scriptsize\color{slateInk} LAN Bonjour (\texttt{\_quorum.\_tcp})}\\
+  {\scriptsize\color{slateInk} Tailscale MagicDNS Direct}\\
+  {\scriptsize\color{slateInk} Self-Hosted E2EE Relay}\\
+  {\scriptsize\color{slateMuted} Ed25519 / X25519 + Pairing}
+};
+
+% ═══════════════════════════════════════════════════════════════
+% LAYER 3: MCP HUB & PLUGGABLE AGENT ADAPTERS
+% ═══════════════════════════════════════════════════════════════
+\node[tintcard={softRoseBd}{softRoseBg}, text width=9.6cm, minimum height=1.90cm] (mcphub) at (-5.9, -4.05) {
+  {\bfseries\footnotesize\color{navyDark} Quorum MCP Hub \& Transceiver Bridge (\texttt{quorum-mcp})}\\[4pt]
+  {\scriptsize\color{slateInk} \textbf{stdio Server}: Task-scoped HMAC tokens \textbullet{} Policy (\texttt{allow/ask/deny})}\\
+  {\scriptsize\color{slateInk} \textbf{HTTP Bridge} (\texttt{:47210}): \texttt{|from\_quorum|:} / \texttt{|from\_chatgpt|:}}\\
+  {\scriptsize\color{slateMuted} Tools: \texttt{quorum\_run\_codex}, diff, checkpoint, approval, papers, GPU}
+};
+
+\node[tintcard={softCyanBd}{softCyanBg}, text width=9.6cm, minimum height=1.90cm] (adapters) at (5.9, -4.05) {
+  {\bfseries\footnotesize\color{navyDark} Pluggable Multi-Agent Adapter Layer (Role-Decoupled)}\\[4pt]
+  {\scriptsize\color{slateInk} \textbf{Codex} (\texttt{app-server}) \;\textbullet\; \textbf{Claude Code} (\texttt{claude -p}) \;\textbullet\; \textbf{Antigravity} (\texttt{agy -p})}\\
+  {\scriptsize\color{slateInk} \textbf{DeepSeek Harness} (\texttt{dsh}) \;\textbullet\; \textbf{Gemini} (CLI / API) \;\textbullet\; \textbf{GPT Chat} (API / Bridge)}\\
+  {\scriptsize\color{slateMuted} Dual-Channel: Official CLI / API / Relay Primary + Optional Web MCP Bridge}
+};
+
+% ═══════════════════════════════════════════════════════════════
+% LAYER 4: SHARED DEV & RESEARCH INFRASTRUCTURE
+% ═══════════════════════════════════════════════════════════════
+\node[tintcard={slateLine}{softSlateBg}, text width=6.6cm, minimum height=1.42cm] (storage) at (-7.45, -6.75) {
+  {\bfseries\footnotesize\color{navyDark} Durable State \& Security}\\[3pt]
+  {\scriptsize\color{slateMuted} SQLite WAL (\texttt{quorum.db}) \textbullet{} Outbox Replay}\\
+  {\scriptsize\color{slateMuted} macOS Keychain \textbullet{} Redacted JSONL Logs}
+};
+
+\node[tintcard={slateLine}{softSlateBg}, text width=6.6cm, minimum height=1.42cm] (research) at (0.0, -6.75) {
+  {\bfseries\footnotesize\color{navyDark} Research \& Experiment Resources}\\[3pt]
+  {\scriptsize\color{slateMuted} arXiv \& Semantic Scholar MCP Retrieval}\\
+  {\scriptsize\color{slateMuted} Local / SSH GPU Runner \textbullet{} Seed \& Config Lock}
+};
+
+\node[tintcard={slateLine}{softSlateBg}, text width=6.6cm, minimum height=1.42cm] (repos) at (7.45, -6.75) {
+  {\bfseries\footnotesize\color{navyDark} Code Repositories \& Isolation}\\[3pt]
+  {\scriptsize\color{slateMuted} Exported Read-Only Snapshots (No live \texttt{.git})}\\
+  {\scriptsize\color{slateMuted} Per-Lane Git Worktrees \textbullet{} \texttt{gh} PR Integration}
+};
+
+% ── Footer Principle Strip ──
+\fill[navyDark, rounded corners=8pt] (-11.3,-8.75) rectangle (11.3,-8.00);
+\node[text=white, font=\scriptsize, align=center] at (0,-8.38) {
+  \textbf{Core Invariants:} \quad
+  \textcolor{softCyanBg}{Role-Decoupled Models} \;\textbullet\;
+  \textcolor{softEmeraldBg}{Serial Write Lock / Parallel Worktrees} \;\textbullet\;
+  \textcolor{softAmberBg}{Exact-Model Failover or Hard Pause} \;\textbullet\;
+  \textcolor{softRoseBg}{Shared TS $\leftrightarrow$ Swift Golden Fixtures}
+};
+
+% ── Legend Bar ──
+\draw[biflow] (-10.6,-9.55) -- (-9.4,-9.55);
+\node[anchor=west, font=\scriptsize\color{slateMuted}] at (-9.25,-9.55) {Loopback HTTP / WS (\texttt{quorum.v1})};
+
+\draw[dashflow] (-3.2,-9.55) -- (-2.0,-9.55);
+\node[anchor=west, font=\scriptsize\color{slateMuted}] at (-1.85,-9.55) {Encrypted Remote (LAN / Tailscale / E2EE Relay)};
+
+\draw[flow] (5.3,-9.55) -- (6.5,-9.55);
+\node[anchor=west, font=\scriptsize\color{slateMuted}] at (6.65,-9.55) {Controlled Runtime / Tool Dispatch};
+
+\node[font=\scriptsize\color{slateMuted}] at (0,-10.35) {Quorum Studio \;\textbullet\; \texttt{https://github.com/orbit-nomad/quorum-studio} \;\textbullet\; Verified by 145 Node + 8 Swift Live E2E Tests};
+
+% ═══════════════════════════════════════════════════════════════
+% ARROWS & ROUTING (Generous Gaps, Zero Overlaps)
+% ═══════════════════════════════════════════════════════════════
+\draw[biflow] (mac.south) -- (mac.south |- controlbar.north) node[tag, midway] {127.0.0.1:47200};
+\draw[dashflow] (ios.south) -- ++(0,-0.55) -| (2.8, 1.49) node[tag, pos=0.25] {LAN / Tailscale / Relay};
+\draw[dashflow] (watch.west) -- (ios.east) node[tag, midway, above=2.5pt] {WatchConn};
+\draw[dashflow] (watch.south) -- (watch.south |- controlbar.north) node[tag, midway] {HTTPS Approve};
+
+\foreach \n in {orch, ws, gw, sync} {
+  \draw[flow] (\n.north |- controlbar.south) -- (\n.north);
+}
+
+\draw[biflow] (orch.south) -- (orch.south |- mcphub.north);
+\draw[biflow] (ws.south) -- (ws.south |- mcphub.north);
+\draw[biflow] (gw.south) -- (gw.south |- adapters.north);
+\draw[biflow] (sync.south) -- (sync.south |- adapters.north);
+\draw[biflow] (mcphub.east) -- (adapters.west) node[tag, midway, above=3pt] {MCP};
+
+\draw[flow] (mcphub.south -| storage.north) -- (storage.north);
+\draw[flow] ([xshift=2.9cm]mcphub.south) -- ++(0,-0.82) -| ([xshift=-0.9cm]research.north);
+\draw[flow] ([xshift=-2.9cm]adapters.south) -- ++(0,-0.82) -| ([xshift=0.9cm]research.north);
+\draw[flow] (adapters.south -| repos.north) -- (repos.north);
+
+\end{tikzpicture}
+\end{document}

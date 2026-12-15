@@ -1,0 +1,245 @@
+\documentclass[border=14pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric}
+
+% Palette: refined academic slate + modern Apple/studio accents
+\definecolor{CanvasBg}{HTML}{FAFBFC}
+\definecolor{HeaderBg}{HTML}{0F172A}
+\definecolor{HeaderAccent}{HTML}{38BDF8}
+\definecolor{TextDark}{HTML}{0F172A}
+\definecolor{TextMuted}{HTML}{475569}
+\definecolor{BorderLight}{HTML}{CBD5E1}
+
+\definecolor{IndigoFill}{HTML}{EEF2FF}
+\definecolor{IndigoStroke}{HTML}{4F46E5}
+\definecolor{IndigoBadge}{HTML}{4338CA}
+
+\definecolor{TealFill}{HTML}{ECFEFF}
+\definecolor{TealStroke}{HTML}{0891B2}
+\definecolor{TealBadge}{HTML}{0E7490}
+
+\definecolor{PurpleFill}{HTML}{F5F3FF}
+\definecolor{PurpleStroke}{HTML}{7C3AED}
+\definecolor{PurpleBadge}{HTML}{6D28D9}
+
+\definecolor{EmeraldFill}{HTML}{ECFDF5}
+\definecolor{EmeraldStroke}{HTML}{059669}
+\definecolor{EmeraldBadge}{HTML}{047857}
+
+\definecolor{AmberFill}{HTML}{FFFBEB}
+\definecolor{AmberStroke}{HTML}{D97706}
+\definecolor{AmberBadge}{HTML}{B45309}
+
+\definecolor{CoralFill}{HTML}{FFF1F2}
+\definecolor{CoralStroke}{HTML}{E11D48}
+\definecolor{CoralBadge}{HTML}{BE123C}
+
+\definecolor{SlateDark}{HTML}{1E293B}
+\definecolor{SlateStroke}{HTML}{334155}
+
+\begin{document}
+\begin{tikzpicture}[
+    font=\sffamily,
+    card/.style={
+        rectangle, rounded corners=7.5pt, draw=#1, fill=white,
+        line width=1.1pt, inner sep=8pt, align=left
+    },
+    pill/.style={
+        rectangle, rounded corners=4pt, fill=#1, text=white,
+        font=\sffamily\bfseries\scriptsize, inner xsep=6.5pt, inner ysep=2.8pt
+    },
+    subcard/.style={
+        rectangle, rounded corners=5pt, draw=#1!50!white, fill=#1!6!white,
+        line width=0.8pt, inner sep=5.5pt, align=left, font=\scriptsize
+    },
+    flow/.style={
+        -{Stealth[length=6.5pt,width=5pt]}, line width=1.25pt, draw=#1, rounded corners=5pt
+    },
+    biflow/.style={
+        {Stealth[length=6pt,width=4.6pt]}-{Stealth[length=6pt,width=4.6pt]},
+        line width=1.25pt, draw=#1, rounded corners=5pt
+    },
+    elabel/.style={
+        rectangle, rounded corners=3pt, fill=white, draw=BorderLight,
+        line width=0.6pt, font=\sffamily\scriptsize\bfseries, text=TextMuted,
+        inner xsep=5.5pt, inner ysep=2pt
+    }
+]
+
+% ================= OUTER CANVAS =================
+\fill[CanvasBg, rounded corners=12pt] (-0.6,-15.85) rectangle (24.0, 2.35);
+\draw[BorderLight, line width=0.9pt, rounded corners=12pt] (-0.6,-15.85) rectangle (24.0, 2.35);
+
+% ================= HEADER BAR =================
+\fill[HeaderBg, rounded corners=8pt] (0.0, 0.75) rectangle (23.4, 1.95);
+\node[anchor=west, text=white, font=\sffamily\bfseries\Large] at (0.55, 1.48)
+    {Quorum Studio \textcolor{HeaderAccent}{\textbar} Native Multi-Agent Dev \& Research Framework};
+\node[anchor=west, text=BorderLight, font=\sffamily\footnotesize] at (0.55, 1.02)
+    {Apple 26 Liquid Glass (macOS $\cdot$ iOS $\cdot$ watchOS) $\cdot$ Deterministic DAG Control Plane $\cdot$ CodexBar Multi-AI Quota Engine $\cdot$ Scoped MCP Hub};
+\node[anchor=east, rectangle, rounded corners=5pt, fill=EmeraldBadge, text=white,
+      font=\sffamily\bfseries\small, inner xsep=10pt, inner ysep=5pt] at (22.95, 1.35)
+    {Swift 6 + Node 24};
+
+% ================= ROW 1: NATIVE APPLE 26 LIQUID GLASS CLIENTS =================
+\node[card=IndigoStroke, minimum width=11.40cm, minimum height=4.10cm] (mac) at (5.70, -1.70) {};
+\node[pill=IndigoBadge, anchor=north west] at ($(mac.north west)+(0.26,-0.24)$) {MACOS 26 STUDIO $\cdot$ QUORUMMAC};
+\node[anchor=north east] at ($(mac.north east)+(-0.26,-0.14)$) {\includegraphics[width=1.02cm]{../icons/mac_studio.png}};
+
+\node[subcard=IndigoStroke, anchor=north west, text width=5.15cm, minimum height=2.24cm] (maca)
+    at ($(mac.north west)+(0.24,-1.16)$) {\raggedright
+    \textbf{\textcolor{IndigoBadge}{Liquid Glass Workbench \& DAG Canvas}}\\[2.5pt]
+    $\bullet$ \texttt{NavigationSplitView} + \texttt{.inspector}\\
+    $\bullet$ \texttt{GlassEffectContainer} strip \& \texttt{Cmd+K}\\
+    $\bullet$ Live visual DAG node delete \& rewire
+};
+\node[subcard=TealStroke, anchor=north east, text width=5.15cm, minimum height=2.24cm] (macb)
+    at ($(mac.north east)+(-0.24,-1.16)$) {\raggedright
+    \textbf{\textcolor{TealBadge}{CodexBar MenuBar \& Floating HUD}}\\[2.5pt]
+    $\bullet$ \texttt{MenuBarExtra} multi-AI quota popover\\
+    $\bullet$ Floating Notch \& Edge HUD (\texttt{Cmd+Shift+H})\\
+    $\bullet$ Inline tool approvals \& pace markers
+};
+\node[anchor=south, font=\scriptsize, text=TextMuted] at ($(mac.south)+(0,0.18)$)
+    {Shared \texttt{QuorumKit} (Wire DTOs, REST/WS, Keychain, TLS Pinning) + \texttt{QuorumUI} (\texttt{glassEffect()})};
+
+\node[card=TealStroke, minimum width=11.40cm, minimum height=4.10cm] (mobile) at (17.70, -1.70) {};
+\node[pill=TealBadge, anchor=north west] at ($(mobile.north west)+(0.26,-0.24)$) {IOS 26 \& WATCHOS 26 $\cdot$ CONTINUITY};
+\node[anchor=north east] at ($(mobile.north east)+(-0.26,-0.14)$) {\includegraphics[width=1.02cm]{../icons/iphone_watch.png}};
+
+\node[subcard=TealStroke, anchor=north west, text width=5.15cm, minimum height=2.24cm] (moba)
+    at ($(mobile.north west)+(0.24,-1.16)$) {\raggedright
+    \textbf{\textcolor{TealBadge}{iPhone Companion (\texttt{QuorumPhone})}}\\[2.5pt]
+    $\bullet$ iOS 26 \texttt{Tab} + \texttt{.tabViewBottomAccessory}\\
+    $\bullet$ Haptic approvals \& inline Diff detents\\
+    $\bullet$ Dynamic Island Live Activities \& Quotas
+};
+\node[subcard=PurpleStroke, anchor=north east, text width=5.15cm, minimum height=2.24cm] (mobb)
+    at ($(mobile.north east)+(-0.24,-1.16)$) {\raggedright
+    \textbf{\textcolor{PurpleBadge}{Apple Watch (\texttt{QuorumWatch})}}\\[2.5pt]
+    $\bullet$ Liquid Glass \texttt{Allow / Deny} wrist cards\\
+    $\bullet$ Active pipeline Pause/Resume + voice\\
+    $\bullet$ 2$\times$3 Quota Glance \& Complications
+};
+\node[anchor=south, font=\scriptsize, text=TextMuted] at ($(mobile.south)+(0,0.18)$)
+    {\texttt{WatchConnectivity} relay via iPhone + direct pinned-TLS HTTPS approval fallback};
+
+% ================= ROW 2: CONTROL PLANE BANNER =================
+\node[rectangle, rounded corners=7.5pt, fill=SlateDark, draw=SlateStroke, line width=1.1pt,
+      minimum width=23.40cm, minimum height=1.35cm] (daemon) at (11.70, -5.18) {};
+\node[anchor=west] at ($(daemon.west)+(0.30,0)$) {\includegraphics[width=0.95cm]{../icons/control_plane.png}};
+\node[anchor=west, text=white, font=\sffamily\bfseries\normalsize] at ($(daemon.west)+(1.48,0.22)$)
+    {Single-Owner Control Plane (\texttt{quorumd} Daemon $\cdot$ Node 24 TypeScript ESM)};
+\node[anchor=west, text=BorderLight, font=\sffamily\scriptsize] at ($(daemon.west)+(1.48,-0.24)$)
+    {Loopback \texttt{127.0.0.1:47200} $\cdot$ Pinned TLS Remote \texttt{:47201} $\cdot$ \texttt{quorum.v1} REST + WebSocket $\cdot$ Transactional SQLite Outbox};
+\node[anchor=east, rectangle, rounded corners=4.5pt, fill=IndigoBadge, text=white,
+      font=\sffamily\bfseries\scriptsize, inner xsep=8pt, inner ysep=4pt] at ($(daemon.east)+(-0.32,0)$)
+    {93 Golden TS $\leftrightarrow$ Swift Fixtures};
+
+% ================= ROW 3: FOUR CORE SUBSYSTEMS =================
+\node[card=IndigoStroke, minimum width=5.55cm, minimum height=3.85cm] (dag) at (2.775, -8.40) {};
+\node[pill=IndigoBadge, anchor=north west] at ($(dag.north west)+(0.20,-0.20)$) {DAG ORCHESTRATOR};
+\node[anchor=north east] at ($(dag.north east)+(-0.18,-0.12)$) {\includegraphics[width=0.88cm]{../icons/dag_pipeline.png}};
+\node[anchor=north west, text width=5.05cm, font=\scriptsize, text=TextDark] at ($(dag.north west)+(0.20,-1.08)$) {
+    \textbf{\textcolor{IndigoBadge}{Modes \& Bounded Loops}}\\[3pt]
+    $\bullet$ \texttt{single}, \texttt{serial\_shared} \& \texttt{parallel\_worktree}\\[2pt]
+    $\bullet$ Dry-run node delete \& edge auto-rewire\\[2pt]
+    $\bullet$ \texttt{maker\_checker} \& \texttt{self\_refine} with stagnation guards
+};
+\node[anchor=south, font=\scriptsize, text=TextMuted] at ($(dag.south)+(0,0.16)$)
+    {\texttt{core/src/orchestrator/}};
+
+\node[card=PurpleStroke, minimum width=5.55cm, minimum height=3.85cm] (git) at (8.725, -8.40) {};
+\node[pill=PurpleBadge, anchor=north west] at ($(git.north west)+(0.20,-0.20)$) {WORKSPACE \& GIT};
+\node[anchor=north east] at ($(git.north east)+(-0.18,-0.12)$) {\includegraphics[width=0.88cm]{../icons/git_worktree.png}};
+\node[anchor=north west, text width=5.05cm, font=\scriptsize, text=TextDark] at ($(git.north west)+(0.20,-1.08)$) {
+    \textbf{\textcolor{PurpleBadge}{Isolation \& Checkpoints}}\\[3pt]
+    $\bullet$ FIFO exclusive write lock for serial edits\\[2pt]
+    $\bullet$ Multi-lane \texttt{git worktree} pool + PTY logs\\[2pt]
+    $\bullet$ \texttt{refs/quorum/*} snapshots, merge \& \texttt{gh pr}
+};
+\node[anchor=south, font=\scriptsize, text=TextMuted] at ($(git.south)+(0,0.16)$)
+    {\texttt{core/src/workspace/}};
+
+\node[card=AmberStroke, minimum width=5.55cm, minimum height=3.85cm] (quota) at (14.675, -8.40) {};
+\node[pill=AmberBadge, anchor=north west] at ($(quota.north west)+(0.20,-0.20)$) {CODEXBAR QUOTA};
+\node[anchor=north east] at ($(quota.north east)+(-0.18,-0.12)$) {\includegraphics[width=0.88cm]{../icons/quota_engine.png}};
+\node[anchor=north west, text width=5.05cm, font=\scriptsize, text=TextDark] at ($(quota.north west)+(0.20,-1.08)$) {
+    \textbf{\textcolor{AmberBadge}{Multi-AI Telemetry \& Failover}}\\[3pt]
+    $\bullet$ 12+ providers incl. Gemini (\texttt{Pro/Flash/Lite})\\[2pt]
+    $\bullet$ OAuth + balance probes \& pace forecast\\[2pt]
+    $\bullet$ Exact-model failover or hard pause gate
+};
+\node[anchor=south, font=\scriptsize, text=TextMuted] at ($(quota.south)+(0,0.16)$)
+    {\texttt{core/src/gateway/providers/}};
+
+\node[card=EmeraldStroke, minimum width=5.55cm, minimum height=3.85cm] (sync) at (20.625, -8.40) {};
+\node[pill=EmeraldBadge, anchor=north west] at ($(sync.north west)+(0.20,-0.20)$) {PRIVATE E2EE SYNC};
+\node[anchor=north east] at ($(sync.north east)+(-0.18,-0.12)$) {\includegraphics[width=0.88cm]{../icons/e2ee_sync.png}};
+\node[anchor=north west, text width=5.05cm, font=\scriptsize, text=TextDark] at ($(sync.north west)+(0.20,-1.08)$) {
+    \textbf{\textcolor{EmeraldBadge}{Off-LAN Continuity}}\\[3pt]
+    $\bullet$ LAN Bonjour (\texttt{\_quorum.\_tcp}) \& Tailscale\\[2pt]
+    $\bullet$ Self-hosted E2EE Relay (\texttt{Ed25519}/\texttt{X25519})\\[2pt]
+    $\bullet$ Outbox cursor replay \& Keychain secrets
+};
+\node[anchor=south, font=\scriptsize, text=TextMuted] at ($(sync.south)+(0,0.16)$)
+    {\texttt{core/src/sync/}};
+
+% ================= ROW 4: MCP HUB & PLUGGABLE MULTI-AGENT ADAPTERS =================
+\node[card=CoralStroke, minimum width=10.85cm, minimum height=3.35cm] (mcp) at (5.425, -12.60) {};
+\node[pill=CoralBadge, anchor=north west] at ($(mcp.north west)+(0.24,-0.22)$) {SCOPED MCP HUB \& BRIDGE $\cdot$ QUORUM-MCP};
+\node[anchor=north east] at ($(mcp.north east)+(-0.24,-0.14)$) {\includegraphics[width=0.95cm]{../icons/mcp_bridge.png}};
+\node[anchor=north west, text width=10.15cm, font=\scriptsize, text=TextDark] at ($(mcp.north west)+(0.24,-1.06)$) {\raggedright
+    $\bullet$ \textbf{stdio MCP Server}: Task-scoped HMAC tokens with \texttt{allow / ask / deny} approval gates\\[3pt]
+    $\bullet$ \textbf{Transceiver HTTP Bridge (\texttt{:47210})}: Provenance tags (\texttt{|from\_quorum|:} / \texttt{|from\_chatgpt|:})\\[3pt]
+    $\bullet$ \textbf{Built-in Tools}: \texttt{quorum\_run\_codex}, diffs, Git checkpoints, arXiv retrieval \& SSH GPU runner
+};
+
+\node[card=TealStroke, minimum width=10.85cm, minimum height=3.35cm] (agents) at (17.975, -12.60) {};
+\node[pill=TealBadge, anchor=north west] at ($(agents.north west)+(0.24,-0.22)$) {PLUGGABLE MULTI-AGENT ADAPTER LAYER};
+\node[anchor=north east] at ($(agents.north east)+(-0.24,-0.14)$) {\includegraphics[width=0.95cm]{../icons/multi_agent.png}};
+\node[anchor=north west, text width=10.15cm, font=\scriptsize, text=TextDark] at ($(agents.north west)+(0.24,-1.06)$) {\raggedright
+    $\bullet$ \textbf{Role-Decoupled Fleet}: \texttt{Gemini (CLI/OAuth)} $\cdot$ \texttt{Claude Code (claude -p)} $\cdot$ \texttt{Codex (app-server)}\\[3pt]
+    $\bullet$ \textbf{Review \& Refine}: \texttt{GPT Chat (API/Bridge)} $\cdot$ \texttt{DeepSeek Harness (dsh)} $\cdot$ \texttt{Antigravity (agy -p)}\\[3pt]
+    $\bullet$ \textbf{Declarative Workflows}: \texttt{default-six-agent.yaml} \& \texttt{research-experiment.yaml} (role-swappable)
+};
+
+% ================= ROW 5: FOUNDATION / VERIFICATION STRIP =================
+\node[rectangle, rounded corners=6.5pt, fill=EmeraldFill, draw=EmeraldStroke, line width=1.05pt,
+      minimum width=23.40cm, minimum height=0.88cm] (footer) at (11.70, -15.10) {};
+\node[anchor=west, font=\sffamily\bfseries\footnotesize, text=EmeraldBadge] at ($(footer.west)+(0.30,0)$)
+    {Durable State \& Invariants:};
+\node[anchor=west, font=\sffamily\scriptsize, text=TextDark] at ($(footer.west)+(4.25,0)$)
+    {\texttt{SQLite WAL (quorum.db)} $\cdot$ macOS Keychain $\cdot$ Redacted JSONL Logs $\cdot$ Read-Only Snapshots $\cdot$ Per-Lane Worktrees};
+\node[anchor=east, font=\sffamily\bfseries\scriptsize, text=EmeraldBadge] at ($(footer.east)+(-0.30,0)$)
+    {Verified: 167 Node + 9 Swift Tests};
+
+% ================= ARROWS & DATAFLOWS =================
+\draw[biflow=IndigoStroke] (mac.south) -- (mac.south |- daemon.north)
+    node[elabel, pos=0.5] {\texttt{127.0.0.1:47200} $\cdot$ \texttt{quorum.v1}};
+\draw[biflow=EmeraldStroke] (mobile.south) -- (mobile.south |- daemon.north)
+    node[elabel, pos=0.5] {LAN Bonjour $\cdot$ Tailscale $\cdot$ E2EE Relay};
+
+\draw[biflow=IndigoStroke] (dag.north |- daemon.south) -- (dag.north);
+\draw[biflow=PurpleStroke] (git.north |- daemon.south) -- (git.north);
+\draw[biflow=AmberStroke] (quota.north |- daemon.south) -- (quota.north);
+\draw[biflow=EmeraldStroke] (sync.north |- daemon.south) -- (sync.north);
+
+\draw[biflow=CoralStroke] ([xshift=0.3cm]dag.south) -- ([xshift=0.3cm]dag.south |- mcp.north);
+\draw[biflow=PurpleStroke] ([xshift=-0.3cm]git.south) -- ([xshift=-0.3cm]git.south |- mcp.north);
+\draw[biflow=AmberStroke] ([xshift=0.3cm]quota.south) -- ([xshift=0.3cm]quota.south |- agents.north);
+\draw[biflow=EmeraldStroke] ([xshift=-0.3cm]sync.south) -- ([xshift=-0.3cm]sync.south |- agents.north);
+
+\draw[biflow=TealStroke] (mcp.east) -- (agents.west)
+    node[elabel, pos=0.5] {MCP};
+
+\draw[flow=SlateStroke] (mcp.south) -- (mcp.south |- footer.north);
+\draw[flow=SlateStroke] (agents.south) -- (agents.south |- footer.north);
+
+\end{tikzpicture}
+\end{document}
