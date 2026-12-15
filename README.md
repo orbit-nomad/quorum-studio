@@ -1,60 +1,94 @@
-<p align="center">
-  <img src="docs/assets/quorum-banner.svg" alt="Quorum Studio — Native macOS 26, iPhone & Apple Watch Multi-Agent Dev & Research Platform" width="920">
+<div align="center">
+
+<img src="docs/assets/quorum-banner.svg" alt="Quorum Studio — Native macOS 26, iPhone & Apple Watch Multi-Agent Dev & Research Platform" width="960" />
+
+<br />
+
+# Quorum Studio — One Native Liquid Glass Studio for Your AI Quorum
+
+<p>
+  <strong>Orchestrate on your Mac · Monitor every AI quota like CodexBar · Review diffs on your iPhone · Approve tools on your wrist.</strong>
 </p>
 
-<h3 align="center">One native Liquid Glass studio for your AI quorum.</h3>
-<p align="center">
-  Orchestrate on your Mac · Monitor every AI quota like CodexBar · Review diffs on your iPhone · Approve tools on your wrist.
+<p>
+  <img src="https://img.shields.io/badge/Category-AI%20Multi--Agent-4F46E5?style=for-the-badge" alt="Category: AI Multi-Agent" />
+  <img src="https://img.shields.io/badge/Apple-macOS%2026%20%7C%20iOS%2026%20%7C%20watchOS%2026-0F172A?style=for-the-badge&logo=apple&logoColor=white" alt="Apple 26 Liquid Glass" />
+  <img src="https://img.shields.io/badge/Swift-6.2%2B-F05138?style=for-the-badge&logo=swift&logoColor=white" alt="Swift 6.2+" />
+  <img src="https://img.shields.io/badge/Node.js-24%20ESM-10B981?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node 24 ESM" />
+  <img src="https://img.shields.io/badge/Quotas-CodexBar%20Multi--AI%20(Gemini%2B)-F59E0B?style=for-the-badge" alt="CodexBar Multi-AI Quotas" />
+  <img src="https://img.shields.io/badge/Tests-167%20Node%20%2B%209%20Swift-0891B2?style=for-the-badge" alt="167 Node + 9 Swift Tests" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
-<p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="proposal.md">Proposal</a> · <a href="docs/architecture.md">Architecture Spec</a> · <a href="docs/design.md">Liquid Glass Design System</a> · <a href="workflows/default-six-agent.yaml">Workflows</a>
+<p>
+  <strong>English</strong> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Swift-6.2%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6">
-  <img src="https://img.shields.io/badge/Apple-macOS%2026%20%7C%20iOS%2026%20%7C%20watchOS%2026-0F172A?style=flat-square&logo=apple&logoColor=white" alt="Apple 26 Liquid Glass">
-  <img src="https://img.shields.io/badge/UI-Liquid%20Glass%20(glassEffect)-6D4AFF?style=flat-square" alt="Apple Liquid Glass">
-  <img src="https://img.shields.io/badge/Quotas-CodexBar%20Multi--AI%20(Gemini%2B)-059669?style=flat-square" alt="CodexBar Multi-AI Quotas">
-  <img src="https://img.shields.io/badge/Node.js-24%20ESM-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node 24">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" alt="MIT License"></a>
+<p>
+  <a href="#-framework-architecture">Framework</a> &bull;
+  <a href="#-liquid-glass-interface-showcase">Showcase</a> &bull;
+  <a href="#-core-capabilities">Features</a> &bull;
+  <a href="#-native-apple-continuity">Continuity</a> &bull;
+  <a href="#-quick-start">Quick Start</a> &bull;
+  <a href="#-repository-map">Structure</a> &bull;
+  <a href="docs/architecture.md">Arch Spec</a> &bull;
+  <a href="docs/design.md">Design Spec</a>
 </p>
+
+</div>
 
 ---
 
 **Quorum Studio** is a standalone native Apple multi-agent development and scientific research platform (**macOS 26** · **iOS 26** · **watchOS 26**) crafted with Apple's official **Liquid Glass** (`glassEffect()`, `GlassEffectContainer`, `glassEffectID`, `.buttonStyle(.glass / .glassProminent)`, and native system navigation controls), driven by a single-owner local/remote control plane (`quorumd`) and a policy-gated MCP Hub (`quorum-mcp`). Run single-agent chats or compose **Gemini, Claude Code, ChatGPT, Codex, DeepSeek Harness, and Antigravity** into deterministic pipelines with **CodexBar-style multi-AI quota telemetry** (including first-class Gemini Pro / Flash / Flash Lite OAuth probing) and private off-LAN sync.
 
-## Native macOS 26, iOS 26 & watchOS 26 Liquid Glass Interface
+---
+
+## 🏗️ Framework Architecture
+
+The diagram below depicts Quorum Studio's complete end-to-end architecture — typeset in LaTeX/TikZ with custom academic flat-vector icons ([`docs/diagrams/framework.tex`](docs/diagrams/framework.tex) · [`docs/assets/framework.pdf`](docs/assets/framework.pdf) · [`docs/assets/icons/`](docs/assets/icons/)).
+
+<div align="center">
+  <img src="docs/assets/framework.png" alt="Quorum Studio Native Multi-Agent Dev & Research Framework (LaTeX/TikZ)" width="100%" />
+</div>
+
+<details>
+<summary><strong>Recompile the LaTeX Framework &amp; Workflow Diagrams</strong></summary>
+
+```bash
+cd docs/diagrams
+pdflatex -interaction=nonstopmode -output-directory=/tmp framework.tex
+cp /tmp/framework.pdf ../assets/framework.pdf
+gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 \
+   -dTextAlphaBits=4 -dGraphicsAlphaBits=4 \
+   -sOutputFile=../assets/framework.png ../assets/framework.pdf
+```
+
+</details>
+
+### Workspace Modes & Default Six-Agent Pipeline
 
 <p align="center">
-  <img src="docs/assets/ui-showcase-liquid-glass.png" alt="Quorum Studio macOS 26, iOS 26 & watchOS 26 Liquid Glass Interface Showcase" width="960"><br>
-  <sub>macOS 26 Workbench (<code>NavigationSplitView</code> + native <code>.inspector</code> + <code>GlassEffectContainer</code> pipeline &amp; quota dock) · Floating Notch HUD · iOS 26 <code>Pulse</code> with floating Liquid Glass Tab Bar &amp; Bottom Accessory · watchOS 26 Wrist Approvals (<a href="docs/diagrams/generate_ui_showcase.py">Python source</a>)</sub>
-</p>
-
-## CodexBar-Style Multi-AI Quota & Liquid Glass HUD
-
-<p align="center">
-  <img src="docs/assets/quota-codexbar-showcase.png" alt="Quorum Studio CodexBar-Style Multi-AI Quota Popover, Notch HUD & Provider Matrix" width="960"><br>
-  <sub>MenuBarExtra Liquid Glass Popover (Gemini <code>Pro / Flash / Flash Lite</code> with pace markers) · Expanded Floating Notch HUD (Claude <code>5h / Weekly / Opus</code> + inline approval) · Unified Multi-AI Provider Matrix via <code>GET /api/v1/quotas/providers</code> (<a href="docs/diagrams/generate_ui_showcase.py">Python source</a>)</sub>
-</p>
-
-## System Architecture
-
-<p align="center">
-  <img src="docs/assets/architecture.png" alt="Quorum Studio System Architecture (LaTeX/TikZ)" width="960"><br>
-  <sub>Typeset with LaTeX/TikZ (<a href="docs/diagrams/architecture.tex">docs/diagrams/architecture.tex</a>) · Shared wire protocol verified by 93 golden fixtures across TypeScript and Swift 6</sub>
-</p>
-
-## Workspace Modes & Default Six-Agent Pipeline
-
-<p align="center">
-  <img src="docs/assets/six-agent-template.png" alt="Workspace Modes and Default Six-Agent Collaboration Pipeline (LaTeX/TikZ)" width="960"><br>
+  <img src="docs/assets/six-agent-template.png" alt="Workspace Modes and Default Six-Agent Collaboration Pipeline (LaTeX/TikZ)" width="960" /><br />
   <sub>Typeset with LaTeX/TikZ (<a href="docs/diagrams/six-agent-template.tex">docs/diagrams/six-agent-template.tex</a>) · Defined declaratively in <a href="workflows/default-six-agent.yaml">workflows/default-six-agent.yaml</a></sub>
 </p>
 
 ---
 
-## Core Capabilities
+## ✨ Liquid Glass Interface Showcase
+
+<p align="center">
+  <img src="docs/assets/ui-showcase-liquid-glass.png" alt="Quorum Studio macOS 26, iOS 26 & watchOS 26 Liquid Glass Interface Showcase" width="960" /><br />
+  <sub>macOS 26 Workbench (<code>NavigationSplitView</code> + native <code>.inspector</code> + <code>GlassEffectContainer</code> pipeline &amp; quota dock) · Floating Notch HUD · iOS 26 <code>Pulse</code> with floating Liquid Glass Tab Bar &amp; Bottom Accessory · watchOS 26 Wrist Approvals (<a href="docs/diagrams/generate_ui_showcase.py">Python source</a>)</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/quota-codexbar-showcase.png" alt="Quorum Studio CodexBar-Style Multi-AI Quota Popover, Notch HUD & Provider Matrix" width="960" /><br />
+  <sub>MenuBarExtra Liquid Glass Popover (Gemini <code>Pro / Flash / Flash Lite</code> with pace markers) · Expanded Floating Notch HUD (Claude <code>5h / Weekly / Opus</code> + inline approval) · Unified Multi-AI Provider Matrix via <code>GET /api/v1/quotas/providers</code> (<a href="docs/diagrams/generate_ui_showcase.py">Python source</a>)</sub>
+</p>
+
+---
+
+## 🧩 Core Capabilities
 
 <table>
   <tr>
@@ -93,7 +127,9 @@
   </tr>
 </table>
 
-## Native Apple Continuity (Desk → Pocket → Wrist)
+---
+
+## 🍎 Native Apple Continuity
 
 | Platform | Experience & Interaction Craft | Connectivity |
 | :--- | :--- | :--- |
@@ -114,12 +150,12 @@
 
 ---
 
-## Quick Start
+## 🚀 Quick Start
 
 ### Prerequisites
 - **macOS 26+** with **Swift 6.2+** (Command Line Tools or Xcode 26+)
 - **Node.js 24+** (`node -v` ≥ `24.0.0`) & **Git 2.38+**
-- Optional: `uv` (for Python UI showcase regeneration), `gh`, `tailscale`, `codex`, `claude`, `gemini`, `agy`, `dsh`, `xcodegen`, `xelatex`
+- Optional: `uv` (for Python UI showcase regeneration), `gh`, `tailscale`, `codex`, `claude`, `gemini`, `agy`, `dsh`, `xcodegen`, `pdflatex` / `xelatex`
 
 ### 1. Clone, Install & Run Full Verification Suite
 ```bash
@@ -157,34 +193,24 @@ cd apple && xcodegen generate
 open QuorumStudio.xcodeproj
 ```
 
-### 5. Regenerate Python UI Showcases & LaTeX/TikZ Diagrams (Optional)
-```bash
-# Regenerate Retina macOS 26 / iOS 26 Liquid Glass & CodexBar UI showcase PNGs via Python
-uv run --with pillow --with numpy python3 docs/diagrams/generate_ui_showcase.py
-
-# Regenerate LaTeX/TikZ architecture & workflow diagrams
-for name in architecture six-agent-template; do
-  xelatex -output-directory=/tmp "docs/diagrams/$name.tex"
-  gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r300 -dTextAlphaBits=4 -dGraphicsAlphaBits=4 \
-     -sOutputFile="docs/assets/$name.png" "/tmp/$name.pdf"
-done
-```
-
 ---
 
-## Repository Map
+## 📂 Repository Map
+
+<details>
+<summary><strong>Expand full repository layout</strong></summary>
 
 ```text
 quorum-studio/
-├── README.md / README.zh-CN.md          # Bilingual project showcase
+├── README.md / README.zh-CN.md          # Bilingual documentation (English default)
 ├── proposal.md                          # Vision, feasibility assessment & confirmed decisions
 ├── docs/
 │   ├── architecture.md                  # Normative wire protocol, DAG engine, MCP & E2EE sync spec
 │   ├── design.md                        # Apple 26 Liquid Glass HIG & CodexBar telemetry design spec
 │   ├── phase-0-plan-review.md           # Phase 0 architectural review record
 │   ├── deepseek-code-review.md          # Independent DeepSeek Harness security & concurrency audit
-│   ├── diagrams/                        # Python UI showcase generator (generate_ui_showcase.py) & LaTeX/TikZ sources
-│   └── assets/                          # Retina Liquid Glass UI showcases, CodexBar HUD showcase, 300-DPI PNGs & SVG banner
+│   ├── diagrams/                        # LaTeX/TikZ sources (framework.tex, six-agent-template.tex) & Python UI renderer
+│   └── assets/                          # Compiled framework.pdf/png, custom icons/, Retina Liquid Glass showcases & banner
 ├── workflows/
 │   ├── default-six-agent.yaml           # Customizable 6-agent software delivery template
 │   └── research-experiment.yaml         # Literature → GPU experiment → reproducible report template
@@ -204,24 +230,24 @@ quorum-studio/
     └── Tests/QuorumKitTests/            # Golden fixture cross-decoding (incl. enriched Gemini snapshot) + live quorumd ↔ Swift E2E tests
 ```
 
+</details>
+
 ---
 
-## Multi-Agent Engineering Team
-
-Quorum Studio was designed, engineered, audited, and upgraded with pinned models and clear frontend/backend ownership:
+## 🤝 Multi-Agent Engineering Team
 
 | Agent | Pinned Model | Role & Deliverables |
 | :--- | :--- | :--- |
 | **Antigravity (`agy`)** | `Gemini 4 Neon (High)` | Apple 26 Liquid Glass frontend (`QuorumUI` / `QuorumMac` / `iOS` / `watchOS`), `QuorumKit` models & store, `docs/design.md`, live E2E verification, aesthetic polish & bilingual READMEs |
-| **Codex** | `GPT-6.2 Sol (High)` | Backend control plane (`core/`), CodexBar-style Multi-AI Quota Engine (`core/src/gateway/providers/`, Gemini/Codex/Claude/Antigravity/Copilot/OpenRouter/DeepSeek/Kimi/MiniMax/Z.ai), MCP Hub/Bridge (`mcp/`), and Python Retina UI showcase renderer (`docs/diagrams/generate_ui_showcase.py`) |
+| **Codex** | `GPT-6.2 Sol (High)` | Backend control plane (`core/`), CodexBar-style Multi-AI Quota Engine (`core/src/gateway/providers/`), MCP Hub/Bridge (`mcp/`), and Python Retina UI showcase renderer (`docs/diagrams/generate_ui_showcase.py`) |
 | **Claude Code** | `Opus 5.5 (Med)` | Independent systems architecture (`docs/architecture.md`), wire contracts & built-in YAML workflow templates |
 | **DeepSeek Harness** | `DeepSeek-V4.1-Flash (High)` | Independent security & concurrency audit (`docs/deepseek-code-review.md`) & `.quorum/verify.sh` verification script |
 
 ## Inspiration & Credits
 
-- [`steipete/CodexBar`](https://github.com/steipete/CodexBar) — Frosted/glass menu bar craft, single-Canvas pace-marker progress bars, and multi-AI quota probing architecture (Gemini Code Assist OAuth, Codex, Claude, Antigravity, Copilot, Cursor, OpenRouter, DeepSeek, Kimi, MiniMax, Z.ai).
+- [`steipete/CodexBar`](https://github.com/steipete/CodexBar) — Frosted/glass menu bar craft, single-Canvas pace-marker progress bars, and multi-AI quota probing architecture.
 - [`jazzenchen/agent-hud-open`](https://github.com/jazzenchen/agent-hud-open) — Notch/Edge HUD ergonomics, quota rings, burn rates, and desk-to-wrist approval flow.
-- [`smilingsand/transceiver`](https://github.com/smilingsand/transceiver) (fork of `mark9804/transceiver`) — Bidirectional MCP bridge & provenance-tagged ChatGPT ↔ Codex handoff.
+- [`smilingsand/transceiver`](https://github.com/smilingsand/transceiver) — Bidirectional MCP bridge & provenance-tagged ChatGPT ↔ Codex handoff.
 - [`stablyai/orca`](https://github.com/stablyai/orca) — Multi-agent fleet orchestration, Git worktree isolation, and remote runtimes.
 - [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) — Unified desktop & mobile control plane for coding agents.
 
