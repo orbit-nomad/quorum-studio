@@ -3,9 +3,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-banner-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-banner-light.svg" />
-  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-banner-dark.svg" alt="Quorum Studio — Native macOS 26, iPhone & Apple Watch Multi-Agent Dev & Research Platform" width="960" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-hero-en-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-hero-en-light.png" />
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-hero-en-light.png" alt="Quorum Studio — Native macOS 26, iPhone & Apple Watch Multi-Agent Dev & Research Platform" width="100%" />
 </picture>
 
 <br /><br />

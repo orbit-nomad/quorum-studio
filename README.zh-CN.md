@@ -3,9 +3,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-banner-zh-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-banner-zh-light.svg" />
-  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-banner-zh-dark.svg" alt="Quorum Studio — 基于 Apple 26 Liquid Glass 的原生 Mac / iPhone / Watch 多 Agent 工作台" width="960" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-hero-zh-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-hero-zh-light.png" />
+  <img src="https://raw.githubusercontent.com/orbit-nomad/quorum-studio/assets/assets/quorum-hero-zh-light.png" alt="Quorum Studio — 基于 Apple 26 Liquid Glass 的原生 Mac / iPhone / Watch 多 Agent 工作台" width="100%" />
 </picture>
 
 <br /><br />
